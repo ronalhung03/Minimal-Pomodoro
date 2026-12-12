@@ -113,7 +113,7 @@ internal sealed class JournalWindow : Form
         weekChart.SetBounds(18, 145, 508, 113);
         weekChart.DaySelected += ShowDate;
         chart = dayChart;
-        ranking = new WeeklyRankChart(ink, surface, journal.Local);
+        ranking = new WeeklyRankChart(ink, surface);
         ranking.SetBounds(18, 287, 508, 154);
         Controls.Add(ranking);
         heatmap = new MonthHeatmap(ink);
@@ -823,6 +823,13 @@ internal sealed class JournalWindow : Form
 
             MonthHeatmap.Verify();
             MonthPicker.Verify();
+            var focusDate = new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Local);
+            window.ranking.ShowRanking(journal.RankDays(focusDate, focusDate.AddDays(2), TimeSpan.Zero));
+            if (!window.ranking.AccessibleDescription.StartsWith(
+                    Locale.Weekday(6) + " · 13/12 00:09", StringComparison.Ordinal))
+                Environment.Exit(84);
+            using (var preview = new Bitmap(window.ranking.Width, window.ranking.Height))
+                window.ranking.DrawToBitmap(preview, new Rectangle(Point.Empty, preview.Size));
             if (window.secondary.Text.Contains(Environment.NewLine) ||
                 window.secondary.Text.Contains(Locale.T("Nghỉ")) ||
                 window.secondary.Bottom >= window.chart.Top ||
@@ -1187,14 +1194,12 @@ internal sealed class WeeklyRankChart : Control
 {
     private readonly Color ink, track;
     private readonly Color fill = StudioTheme.Focus;
-    private readonly Func<DateTime, DateTime> local;
     private List<ActivityJournal.RankedDay> rows = new List<ActivityJournal.RankedDay>();
 
-    internal WeeklyRankChart(Color ink, Color track, Func<DateTime, DateTime> local)
+    internal WeeklyRankChart(Color ink, Color track)
     {
         this.ink = ink;
         this.track = track;
-        this.local = local;
         AccessibleName = Locale.T("Top 5 ngày học nhiều nhất");
         DoubleBuffered = true;
     }
@@ -1204,8 +1209,7 @@ internal sealed class WeeklyRankChart : Control
         rows = entries;
         var summaries = new List<string>();
         foreach (var row in rows)
-            summaries.Add(Locale.Weekday(((int)row.Date.DayOfWeek + 6) % 7) + " " +
-                local(row.Date).ToString("dd/MM") + " " + JournalWindow.Duration(row.Ticks));
+            summaries.Add(DayLabel(row.Date) + " " + JournalWindow.Duration(row.Ticks));
         AccessibleDescription = summaries.Count > 0 ? string.Join(", ", summaries) :
             Locale.T("Chưa có ngày tập trung nào trong tuần này.");
         Invalidate();
@@ -1237,8 +1241,7 @@ internal sealed class WeeklyRankChart : Control
             {
                 var focus = rows[i];
                 int top = content.Top + (i + 1) * rowHeight;
-                string date = (i + 1) + ".  " + Locale.Weekday(((int)focus.Date.DayOfWeek + 6) % 7) +
-                    " · " + local(focus.Date).ToString("dd/MM");
+                string date = (i + 1) + ".  " + DayLabel(focus.Date);
                 TextRenderer.DrawText(e.Graphics, date, Font, new Rectangle(content.Left, top, start - content.Left - 5, rowHeight), ink, flags);
                 int barHeight = Math.Max(4, rowHeight / 2);
                 int y = top + (rowHeight - barHeight) / 2;
@@ -1249,6 +1252,12 @@ internal sealed class WeeklyRankChart : Control
                     new Rectangle(end + 10, top, content.Right - end - 10, rowHeight), ink, flags);
             }
         }
+    }
+
+    private static string DayLabel(DateTime date)
+    {
+        // The journal already grouped focus time by local calendar day.
+        return Locale.Weekday(((int)date.DayOfWeek + 6) % 7) + " · " + date.ToString("dd/MM");
     }
 
     internal Rectangle ContentBounds()
