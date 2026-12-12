@@ -1,0 +1,558 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+
+internal sealed class ActivityJournal
+{
+    private readonly string path;
+    private readonly TimeZoneInfo zone;
+    private readonly SortedList<DateTime, int> goals = new SortedList<DateTime, int>();
+    private readonly Dictionary<DateTime, DayActivity> days = new Dictionary<DateTime, DayActivity>();
+    private readonly HashSet<DateTime> skipped = new HashSet<DateTime>();
+    private readonly List<Entry> pending = new List<Entry>();
+    private long offset;
+    private long session;
+    private TomatoMood mood;
+    private DateTime anchor;
+    private TimeSpan remaining;
+    private TimeSpan elapsed;
+    private readonly DayActivity emptyDay = new DayActivity();
+    private readonly Dictionary<DateTime, Entry> liveDays = new Dictionary<DateTime, Entry>();
+    private TimeSpan liveAmount = TimeSpan.MinValue;
+    internal long Revision { get; private set; }
+
+    internal ActivityJournal(string path, TimeZoneInfo zone)
+    {
+        this.path = path;
+        this.zone = zone;
+    }
+
+    internal DateTime Local(DateTime utc) { return TimeZoneInfo.ConvertTimeFromUtc(utc, zone); }
+
+    internal bool Restore(Countdown clock, TimeSpan now, DateTime utc)
+    {
+        Read();
+        if (offset == 0)
+        {
+            var legacy = new SessionJournal(Path.Combine(Path.GetDirectoryName(path), "session.bin"), zone);
+            legacy.Import(delegate(TomatoMood old, TimeSpan left, DateTime at)
+            {
+                mood = old;
+                remaining = left;
+                anchor = at;
+                if (mood == TomatoMood.Focus || mood == TomatoMood.Paused ||
+                    mood == TomatoMood.Rest || mood == TomatoMood.RestPaused)
+                    session = 1;
+            }, delegate(DateTime date, long ticks, int count)
+            {
+                Add(new Entry { Kind = 3, Date = date, Start = date, Ticks = ticks, Value = count }, true);
+            });
+        }
+
+        bool running = mood == TomatoMood.Focus || mood == TomatoMood.Rest;
+        TimeSpan downtime = running && utc > anchor ? utc - anchor : TimeSpan.Zero;
+        bool expired = running && downtime >= remaining;
+        var next = expired ? (mood == TomatoMood.Focus ? TomatoMood.Done : TomatoMood.RestDone) : mood;
+        Record(downtime, next);
+        if (next != TomatoMood.Ready)
+            clock.Restore(next, downtime < remaining ? remaining - downtime : TimeSpan.Zero, now);
+        Capture(clock, now, utc);
+        if (next != TomatoMood.Ready || pending.Count != 0)
+            Save();
+        return expired;
+    }
+
+    internal void Checkpoint(Countdown clock, TimeSpan now, DateTime utc)
+    {
+        Record(now - elapsed, clock.Mood);
+        Capture(clock, now, utc);
+        Save();
+    }
+
+    private void Record(TimeSpan amount, TomatoMood next)
+    {
+        bool focus = mood == TomatoMood.Focus || mood == TomatoMood.Paused;
+        bool rest = mood == TomatoMood.Rest || mood == TomatoMood.RestPaused;
+        bool running = mood == TomatoMood.Focus || mood == TomatoMood.Rest;
+        bool complete = (focus && next == TomatoMood.Done) || (rest && next == TomatoMood.RestDone);
+        bool finished = focus ? next != TomatoMood.Focus && next != TomatoMood.Paused :
+            rest && next != TomatoMood.Rest && next != TomatoMood.RestPaused;
+
+        if (amount < TimeSpan.Zero || !running)
+            amount = TimeSpan.Zero;
+        if (amount > remaining || (running && focus && complete))
+            amount = remaining;
+
+        DateTime end = anchor + amount;
+        if (running)
+        {
+            WalkDays(anchor, end, delegate(DateTime date, DateTime from, DateTime to)
+            {
+                Add(new Entry { Kind = (byte)(rest ? 2 : 1), Date = date, Start = from,
+                    Ticks = (to - from).Ticks, Session = session }, true);
+            });
+        }
+
+        if (finished)
+        {
+            // Breaks ended manually count as a break taken. Interrupted focus contributes time only.
+            int result = complete ? (rest && remaining > amount ? 2 : 1) : 2;
+            Add(new Entry { Kind = (byte)(rest ? 2 : 1), Date = Local(end).Date,
+                Start = end, Session = session, Value = result }, true);
+        }
+
+        if ((!focus && next == TomatoMood.Focus) || (!rest && next == TomatoMood.Rest))
+            session++;
+    }
+
+    private void WalkDays(DateTime from, DateTime end, Action<DateTime, DateTime, DateTime> segment)
+    {
+        while (from < end)
+        {
+            DateTime date = Local(from).Date;
+            DateTime midnight = DateTime.SpecifyKind(date.AddDays(1), DateTimeKind.Unspecified);
+            while (zone.IsInvalidTime(midnight))
+                midnight = midnight.AddMinutes(1);
+            DateTime next = TimeZoneInfo.ConvertTimeToUtc(midnight, zone);
+            DateTime stop = next > from && next < end ? next : end;
+            segment(date, from, stop);
+            from = stop;
+        }
+    }
+
+    private void Capture(Countdown clock, TimeSpan now, DateTime utc)
+    {
+        mood = clock.Mood;
+        anchor = utc;
+        remaining = clock.RemainingAt(now);
+        elapsed = now;
+        liveAmount = TimeSpan.MinValue;
+        Revision++;
+    }
+
+    internal int Goal(DateTime date)
+    {
+        // Find the last effective goal on or before the requested day.
+        var keys = goals.Keys;
+        DateTime day = date.Date;
+        int low = 0;
+        int high = keys.Count - 1;
+        while (low <= high)
+        {
+            int middle = low + (high - low) / 2;
+            if (keys[middle] <= day)
+                low = middle + 1;
+            else
+                high = middle - 1;
+        }
+        return high >= 0 ? goals.Values[high] : GoalTimeInput.DefaultMinutes;
+    }
+
+    internal long LiveSlice(TimeSpan now)
+    {
+        return ActiveAmount(now).Ticks / (15 * TimeSpan.TicksPerSecond);
+    }
+
+    private TimeSpan ActiveAmount(TimeSpan now)
+    {
+        if (mood != TomatoMood.Focus && mood != TomatoMood.Rest)
+            return TimeSpan.Zero;
+        return TimeSpan.FromTicks(Math.Max(0, Math.Min(remaining.Ticks, (now - elapsed).Ticks)));
+    }
+
+    private void UpdateLiveDays(TimeSpan now)
+    {
+        TimeSpan amount = ActiveAmount(now);
+        if (amount == liveAmount)
+            return;
+
+        liveAmount = amount;
+        liveDays.Clear();
+        if (amount <= TimeSpan.Zero)
+            return;
+
+        WalkDays(anchor, anchor + amount, delegate(DateTime date, DateTime from, DateTime to)
+        {
+            liveDays[date] = new Entry
+            {
+                Kind = (byte)(mood == TomatoMood.Rest ? 2 : 1), Date = date, Start = from,
+                Ticks = (to - from).Ticks, Session = session
+            };
+        });
+    }
+
+
+    internal bool SetGoal(DateTime date, int minutes)
+    {
+        if (minutes < 1 || minutes > GoalTimeInput.MaxMinutes)
+            return false;
+
+        Add(new Entry { Kind = 4, Date = date.Date, Start = date.Date, Value = minutes }, true);
+        return Save();
+    }
+
+    internal bool ShouldAskForGoal(DateTime date)
+    {
+        return !goals.ContainsKey(date.Date) && !skipped.Contains(date.Date);
+    }
+
+    internal void SkipGoal(DateTime date)
+    {
+        Add(new Entry { Kind = 5, Date = date.Date, Start = date.Date }, true);
+        Save();
+    }
+
+
+    internal DayActivity GetDay(DateTime date, TimeSpan now, bool details)
+    {
+        DateTime key = date.Date;
+        UpdateLiveDays(now);
+        DayActivity stored;
+        days.TryGetValue(key, out stored);
+        Entry running;
+        bool hasLive = liveDays.TryGetValue(key, out running);
+        // Summary callers only read totals. Reuse saved data when there is no live overlay.
+        if (!details && !hasLive)
+            return stored ?? emptyDay;
+
+        var day = new DayActivity();
+        if (stored != null)
+        {
+            day.FocusTicks = stored.FocusTicks;
+            day.RestTicks = stored.RestTicks;
+            day.FocusCount = stored.FocusCount;
+            day.RestCount = stored.RestCount;
+            if (details)
+                day.Entries.AddRange(stored.Entries);
+        }
+        if (hasLive)
+            day.Apply(running, details);
+        return day;
+    }
+
+
+    internal List<RankedFocus> RankFocus(DateTime from, DateTime to, TimeSpan now)
+    {
+        var sessions = new Dictionary<long, RankedFocus>();
+        for (DateTime date = from.Date; date < to.Date; date = date.AddDays(1))
+        {
+            foreach (var entry in GetDay(date, now, true).Entries)
+            {
+                if (entry.Kind != 1 || entry.Ticks == 0)
+                    continue;
+
+                RankedFocus focus;
+                if (!sessions.TryGetValue(entry.Session, out focus))
+                    sessions.Add(entry.Session, focus = new RankedFocus { Start = entry.Start });
+                focus.Ticks += entry.Ticks;
+                if (entry.Start < focus.Start)
+                    focus.Start = entry.Start;
+            }
+        }
+
+        var ranked = new List<RankedFocus>(sessions.Values);
+        ranked.Sort(delegate(RankedFocus left, RankedFocus right)
+        {
+            int order = right.Ticks.CompareTo(left.Ticks);
+            return order != 0 ? order : left.Start.CompareTo(right.Start);
+        });
+        if (ranked.Count > 5)
+            ranked.RemoveRange(5, ranked.Count - 5);
+        return ranked;
+    }
+
+    internal sealed class RankedFocus
+    {
+        internal DateTime Start;
+        internal long Ticks;
+    }
+
+
+    private void Add(Entry entry, bool write)
+    {
+        Revision++;
+        if (entry.Kind == 4)
+        {
+            if (entry.Value > 0)
+                goals[entry.Date] = entry.Value;
+            else
+                goals.Remove(entry.Date);
+        }
+        else if (entry.Kind == 5)
+            skipped.Add(entry.Date);
+        else if (entry.Kind != 6)
+        {
+            DayActivity day;
+            if (!days.TryGetValue(entry.Date, out day))
+            {
+                day = new DayActivity();
+                days.Add(entry.Date, day);
+            }
+            day.Apply(entry, true);
+        }
+        if (write)
+            pending.Add(entry);
+    }
+
+    private bool Save()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            using (var data = new MemoryStream())
+            using (var body = new BinaryWriter(data))
+            {
+                body.Write((byte)mood);
+                body.Write(anchor.Ticks);
+                body.Write(remaining.Ticks);
+                body.Write(session);
+                body.Write(pending.Count);
+                foreach (var entry in pending)
+                    entry.Write(body);
+                body.Flush();
+
+                using (var file = new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read))
+                using (var writer = new BinaryWriter(file))
+                {
+                    file.SetLength(offset);
+                    file.Position = offset;
+                    writer.Write((int)data.Length);
+                    writer.Write(data.GetBuffer(), 0, (int)data.Length);
+                    writer.Write(0x4D504A32);
+                    writer.Flush();
+                    file.Flush(true);
+                    offset = file.Position;
+                }
+            }
+            pending.Clear();
+            return true;
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
+    private void Read()
+    {
+        try
+        {
+            using (var file = File.OpenRead(path))
+            using (var reader = new BinaryReader(file))
+            {
+                while (file.Length - file.Position >= 8)
+                {
+                    int length = reader.ReadInt32();
+                    if (length < 29 || length > 1024 * 1024 || file.Length - file.Position < length + 4)
+                        break;
+                    byte[] bytes = reader.ReadBytes(length);
+                    if (reader.ReadInt32() != 0x4D504A32)
+                        break;
+                    using (var block = new BinaryReader(new MemoryStream(bytes)))
+                    {
+                        var next = (TomatoMood)block.ReadByte();
+                        DateTime at = new DateTime(block.ReadInt64(), DateTimeKind.Utc);
+                        long left = block.ReadInt64();
+                        long id = block.ReadInt64();
+                        int count = block.ReadInt32();
+                        if (!Enum.IsDefined(typeof(TomatoMood), next) || at.Year < 2000 || at.Year > 9998 ||
+                            left < 0 || left > TimeSpan.FromMinutes(99).Ticks || id < 0 ||
+                            count < 0 || count > 20000 || length != 29 + count * Entry.Size)
+                            break;
+                        var entries = new List<Entry>(count);
+                        for (int i = 0; i < count; i++)
+                            entries.Add(Entry.Read(block));
+                        foreach (var entry in entries)
+                            Add(entry, false);
+                        mood = next;
+                        anchor = at;
+                        remaining = TimeSpan.FromTicks(left);
+                        session = id;
+                    }
+                    offset = file.Position;
+                }
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        catch (ArgumentException) { }
+        catch (InvalidDataException) { }
+    }
+
+    internal static void Verify()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "mp-activity-" + Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "activity.bin");
+        var legacyPath = Path.Combine(dir, "session.bin");
+        var utc = new DateTime(2026, 12, 12, 23, 58, 0, DateTimeKind.Utc);
+        var zero = TimeSpan.Zero;
+        var minute = TimeSpan.FromMinutes(1);
+        try
+        {
+            var oldClock = new Countdown(1);
+            var legacy = new SessionJournal(legacyPath, TimeZoneInfo.Utc);
+            legacy.Restore(oldClock, zero, utc.AddMinutes(-5));
+            oldClock.Toggle(zero);
+            legacy.Checkpoint(oldClock, zero, utc.AddMinutes(-5));
+            oldClock.Advance(minute);
+            legacy.Checkpoint(oldClock, minute, utc.AddMinutes(-4));
+            oldClock.Reset();
+            legacy.Checkpoint(oldClock, minute, utc.AddMinutes(-4));
+
+            var clock = new Countdown(5);
+            var log = new ActivityJournal(path, TimeZoneInfo.Utc);
+            log.Restore(clock, zero, utc);
+            if (!log.SetGoal(utc.Date, 480))
+                Environment.Exit(40);
+            clock.Toggle(zero);
+            log.Checkpoint(clock, zero, utc);
+            clock.Toggle(minute);
+            log.Checkpoint(clock, minute, utc.AddMinutes(1));
+            clock.Toggle(TimeSpan.FromMinutes(3));
+            log.Checkpoint(clock, TimeSpan.FromMinutes(3), utc.AddMinutes(3));
+            clock.Advance(TimeSpan.FromMinutes(7));
+            log.Checkpoint(clock, TimeSpan.FromMinutes(7), utc.AddMinutes(7));
+            clock.StartBreak(5, TimeSpan.FromMinutes(7));
+            log.Checkpoint(clock, TimeSpan.FromMinutes(7), utc.AddMinutes(7));
+            clock.EndBreak();
+            log.Checkpoint(clock, TimeSpan.FromMinutes(9), utc.AddMinutes(9));
+
+            var yesterday = log.GetDay(utc, TimeSpan.FromMinutes(9), true);
+            var tomorrow = utc.AddDays(1);
+            var today = log.GetDay(tomorrow, TimeSpan.FromMinutes(9), true);
+            if (yesterday.FocusTicks != minute.Ticks * 2 || yesterday.FocusCount != 1 ||
+                today.FocusTicks != minute.Ticks * 4 || today.FocusCount != 1 ||
+                today.RestTicks != minute.Ticks * 2 || today.RestCount != 1 ||
+                today.Entries.Find(item => item.Kind == 2 && item.Value == 2).Session == 0)
+                Environment.Exit(41);
+            if (!log.SetGoal(tomorrow.Date, 360) || log.Goal(utc.Date) != 480 ||
+                log.Goal(tomorrow.Date) != 360 || log.Goal(tomorrow.AddYears(1)) != 360)
+                Environment.Exit(42);
+
+            using (var tail = new BinaryWriter(new FileStream(path, FileMode.Append)))
+                tail.Write(100);
+            log = new ActivityJournal(path, TimeZoneInfo.Utc);
+            clock = new Countdown(5);
+            log.Restore(clock, zero, utc.AddMinutes(10));
+            today = log.GetDay(tomorrow, zero, true);
+            if (today.FocusCount != 1 || today.RestTicks != minute.Ticks * 2 ||
+                log.Goal(utc) != 480 || log.Goal(tomorrow) != 360 ||
+                clock.Mood != TomatoMood.RestDone)
+                Environment.Exit(43);
+
+            clock.Reset();
+            clock.Toggle(zero);
+            log.Checkpoint(clock, zero, utc.AddMinutes(10));
+            log = new ActivityJournal(path, TimeZoneInfo.Utc);
+            clock = new Countdown(5);
+            if (!log.Restore(clock, zero, utc.AddMinutes(16)) || clock.Mood != TomatoMood.Done ||
+                log.GetDay(tomorrow, zero, false).FocusTicks != minute.Ticks * 9)
+                Environment.Exit(44);
+            var ranked = log.RankFocus(utc.Date, tomorrow.Date.AddDays(1), zero);
+            if (ranked.Count != 2 || ranked[0].Ticks != minute.Ticks * 5 ||
+                ranked[0].Start != utc || ranked[1].Ticks != minute.Ticks * 5)
+                Environment.Exit(60);
+            var clipped = log.RankFocus(tomorrow.Date, tomorrow.Date.AddDays(1), zero);
+            if (clipped.Count != 2 || clipped[0].Ticks != minute.Ticks * 5 ||
+                clipped[1].Ticks != minute.Ticks * 4)
+                Environment.Exit(61);
+            DateTime transition = tomorrow.Date.AddDays(1);
+            if (log.Goal(tomorrow) != 360 || log.Goal(transition) != 360 || !log.ShouldAskForGoal(transition))
+                Environment.Exit(53);
+            log.SkipGoal(transition);
+            if (log.ShouldAskForGoal(transition) || !log.ShouldAskForGoal(transition.AddDays(1)) ||
+                log.Goal(transition) != 360 || log.Goal(utc.Date.AddDays(-1)) != GoalTimeInput.DefaultMinutes)
+                Environment.Exit(54);
+            if (log.SetGoal(transition, 1081) || !log.SetGoal(transition, 390) ||
+                log.Goal(transition) != 390 || log.Goal(transition.AddDays(1)) != 390)
+                Environment.Exit(55);
+            log = new ActivityJournal(path, TimeZoneInfo.Utc);
+            log.Restore(clock, zero, transition);
+            if (log.Goal(transition) != 390 || log.Goal(transition.AddDays(1)) != 390 ||
+                log.Goal(tomorrow) != 360 || log.Goal(utc) != 480 ||
+                log.ShouldAskForGoal(transition))
+                Environment.Exit(56);
+            JournalWindow.VerifyGoalEditor(log);
+            if (JournalWindow.PeriodStart(new DateTime(2026, 12, 13), 1).Day != 7 ||
+                JournalWindow.Duration(TimeSpan.FromHours(19).Ticks) != "19:00" ||
+                JournalWindow.Duration(TimeSpan.FromHours(2).Ticks) != "02:00" ||
+                JournalWindow.Duration(TimeSpan.FromMinutes(25).Ticks) != "00:25" ||
+                JournalWindow.Duration(TimeSpan.FromHours(751).Add(TimeSpan.FromMinutes(1)).Ticks) != "751:01")
+                Environment.Exit(45);
+        }
+        finally
+        {
+            foreach (var file in new[] { path, legacyPath, legacyPath + ".tmp" })
+                if (File.Exists(file))
+                    File.Delete(file);
+            if (Directory.Exists(dir))
+                Directory.Delete(dir);
+        }
+    }
+
+    internal struct Entry
+    {
+        internal const int Size = 37;
+        internal byte Kind;
+        internal DateTime Date, Start;
+        internal long Ticks, Session;
+        internal int Value;
+
+        internal void Write(BinaryWriter writer)
+        {
+            writer.Write(Kind);
+            writer.Write(Date.Ticks);
+            writer.Write(Start.Ticks);
+            writer.Write(Ticks);
+            writer.Write(Session);
+            writer.Write(Value);
+        }
+
+        internal static Entry Read(BinaryReader reader)
+        {
+            var entry = new Entry
+            {
+                Kind = reader.ReadByte(),
+                Date = new DateTime(reader.ReadInt64()).Date,
+                Start = new DateTime(reader.ReadInt64(), DateTimeKind.Utc),
+                Ticks = reader.ReadInt64(), Session = reader.ReadInt64(), Value = reader.ReadInt32()
+            };
+            if (entry.Kind < 1 || entry.Kind > 6 || entry.Date.Year < 2000 || entry.Date.Year > 9998 ||
+                entry.Ticks < 0 || entry.Ticks > TimeSpan.FromDays(2).Ticks || entry.Session < 0 ||
+                entry.Value < 0 || entry.Value > 2880 || (entry.Kind == 4 && entry.Value > 1440))
+                throw new InvalidDataException();
+
+            return entry;
+        }
+    }
+
+    internal sealed class DayActivity
+    {
+        internal long FocusTicks, RestTicks;
+        internal int FocusCount, RestCount;
+        internal readonly List<Entry> Entries = new List<Entry>();
+
+        internal void Apply(Entry entry, bool details)
+        {
+            if (entry.Kind == 1 || entry.Kind == 3)
+            {
+                FocusTicks += entry.Ticks;
+                FocusCount += entry.Kind == 3 ? entry.Value : entry.Value == 1 ? 1 : 0;
+            }
+            else if (entry.Kind == 2)
+            {
+                RestTicks += entry.Ticks;
+                if (entry.Value != 0)
+                    RestCount++;
+            }
+            if (details)
+                Entries.Add(entry);
+        }
+    }
+}
+
+
+
+
+
+
+
+
