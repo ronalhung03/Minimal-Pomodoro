@@ -25,7 +25,7 @@ The app runs in the Windows notification area. If you do not see the timer, open
 - **Focus:** choose a preset or enter a duration. The tray clock updates as time passes.
 - **Break:** when focus ends, choose 5, 10, 15 minutes, or enter your own duration. The tray turns green while you rest.
 - **Pause:** the timer turns yellow. Resume when you are ready.
-- **Journal:** review focus and break time by day, week, month, and year. See sessions, a monthly heatmap, weekly highlights, and a yearly comparison.
+- **Journal:** review focus and break time by day, week, month, and year. See sessions, a monthly heatmap, the five days with the most focus time each week, and a yearly comparison.
 
 ## Designed to stay out of your way
 

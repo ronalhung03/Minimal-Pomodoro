@@ -11,8 +11,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("Minimal Pomodoro")]
 [assembly: AssemblyProduct("Minimal Pomodoro")]
 [assembly: AssemblyDescription("A small Pomodoro timer for the Windows notification area")]
-[assembly: AssemblyVersion("2.0.12.0")]
-[assembly: AssemblyFileVersion("2.0.12.0")]
+[assembly: AssemblyVersion("2.0.13.0")]
+[assembly: AssemblyFileVersion("2.0.13.0")]
 
 internal static class Program
 {

@@ -145,6 +145,10 @@ internal sealed class JournalWindow : Form
         dayEntries.DrawColumnHeader += DrawDayHeader;
         dayEntries.DrawSubItem += DrawDayCell;
         ConfigureList(monthEntries, Locale.T("Ngày"), Locale.T("Tập trung"), Locale.T("Nghỉ"));
+        monthEntries.SmallImageList = dayRowHeight;
+        monthEntries.OwnerDraw = true;
+        monthEntries.DrawColumnHeader += DrawMonthHeader;
+        monthEntries.DrawSubItem += DrawMonthCell;
         entries = dayEntries;
         monthEntries.SelectedIndexChanged += delegate
         {
@@ -356,6 +360,10 @@ internal sealed class JournalWindow : Form
         dayEntries.Columns[2].Width = contentWidth - dayEntries.Columns[0].Width - dayEntries.Columns[1].Width;
         monthEntries.Top = heatmap.Bottom + 10;
         monthEntries.Height = height - monthEntries.Top - 20;
+        int monthWidth = Math.Max(1, monthEntries.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 2);
+        monthEntries.Columns[0].Width = monthWidth * 43 / 100;
+        monthEntries.Columns[1].Width = monthWidth * 28 / 100;
+        monthEntries.Columns[2].Width = monthWidth - monthEntries.Columns[0].Width - monthEntries.Columns[1].Width;
     }
 
 
@@ -373,7 +381,7 @@ internal sealed class JournalWindow : Form
                     Goal = journal.Goal(date), Future = date > current };
             }
             weekChart.ShowWeek(weekCells);
-            ranking.ShowRanking(journal.RankFocus(from, to, now));
+            ranking.ShowRanking(journal.RankDays(from, to, now));
         }
 
         headline.Text = Locale.T("Tập trung ") + Duration(weekTotals.Focus) + " · " + Locale.Sessions(weekTotals.FocusCount);
@@ -584,6 +592,18 @@ internal sealed class JournalWindow : Form
             TableTextFlags | (e.ColumnIndex == 1 ? TextFormatFlags.Right : TextFormatFlags.Left));
     }
 
+    private void DrawMonthHeader(object sender, DrawListViewColumnHeaderEventArgs e)
+    {
+        using (var baseColor = new SolidBrush(theme.Card))
+        using (var line = new Pen(theme.Edge))
+        {
+            e.Graphics.FillRectangle(baseColor, e.Bounds);
+            e.Graphics.DrawLine(line, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+        }
+        TextRenderer.DrawText(e.Graphics, e.Header.Text, tableStrong, TableTextBounds(e.Bounds), theme.Muted,
+            TableTextFlags | (e.ColumnIndex > 0 ? TextFormatFlags.Right : TextFormatFlags.Left));
+    }
+
     private static readonly TextFormatFlags TableTextFlags = TextFormatFlags.NoPadding |
         TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
 
@@ -639,6 +659,63 @@ internal sealed class JournalWindow : Form
             bounds.Width -= timeWidth;
         }
         TextRenderer.DrawText(e.Graphics, type, tableStrong, bounds, theme.Ink, TableTextFlags);
+    }
+
+    private void DrawMonthCell(object sender, DrawListViewSubItemEventArgs e)
+    {
+        DateTime date = e.Item.Tag is DateTime ? (DateTime)e.Item.Tag : DateTime.MinValue;
+        bool future = date > Today;
+        Color background = e.Item.Selected ? theme.Surface :
+            e.ItemIndex % 2 == 0 ? theme.Card : theme.Background;
+        using (var paper = new SolidBrush(background))
+            e.Graphics.FillRectangle(paper, e.Bounds);
+
+        Rectangle bounds = TableTextBounds(e.Bounds);
+        if (e.ColumnIndex == 0)
+        {
+            TextRenderer.DrawText(e.Graphics, e.SubItem.Text, tableStrong, bounds,
+                future ? theme.Muted : theme.Ink, TableTextFlags);
+
+            if (date != DateTime.MinValue)
+            {
+                string weekday = Locale.Weekday(((int)date.DayOfWeek + 6) % 7);
+                Size measured = TextRenderer.MeasureText(e.Graphics, weekday, chartType, Size.Empty,
+                    TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+                int badgeHeight = Math.Min(bounds.Height - 4, chartType.Height + 6);
+                int badgeWidth = measured.Width + 12;
+                var badge = new Rectangle(e.Bounds.Right - Math.Max(8, e.Bounds.Height / 3) - badgeWidth,
+                    e.Bounds.Top + (e.Bounds.Height - badgeHeight) / 2, badgeWidth, badgeHeight);
+                StudioTheme.CardShape(e.Graphics, badge, badgeHeight / 2,
+                    future ? theme.Background : theme.Surface, future ? theme.Background : theme.Surface);
+                TextRenderer.DrawText(e.Graphics, weekday, chartType, Rectangle.Inflate(badge, -5, 0),
+                    future ? theme.Muted : theme.Muted,
+                    TableTextFlags | TextFormatFlags.HorizontalCenter);
+            }
+            return;
+        }
+
+        bool focus = e.ColumnIndex == 1;
+        DrawMonthDuration(e.Graphics, e.Bounds, e.SubItem.Text, focus, future);
+    }
+
+    private void DrawMonthDuration(Graphics graphics, Rectangle cell, string label, bool focus, bool future)
+    {
+        Color fill = future ? theme.Surface : focus ? theme.FocusWash : theme.RestWash;
+        Color text = future ? theme.Muted : focus ?
+            (theme.Dark ? Color.FromArgb(255, 177, 201) : StudioTheme.Focus) :
+            (theme.Dark ? StudioTheme.Mint : StudioTheme.MintText);
+        Size measured = TextRenderer.MeasureText(graphics, label, tableStrong, Size.Empty,
+            TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+        int height = Math.Min(cell.Height - 4, tableStrong.Height + 5);
+        int width = Math.Min(cell.Width - 8, measured.Width + 18);
+        if (height < 4 || width < 4)
+            return;
+
+        int right = cell.Right - Math.Max(8, cell.Height / 3);
+        var badge = new Rectangle(right - width, cell.Top + (cell.Height - height) / 2, width, height);
+        StudioTheme.CardShape(graphics, badge, height / 2, fill, fill);
+        TextRenderer.DrawText(graphics, label, tableStrong, Rectangle.Inflate(badge, -8, 0), text,
+            TableTextFlags | TextFormatFlags.HorizontalCenter);
     }
 
     private void DrawStatusBadge(Graphics graphics, Rectangle bounds, string label, DailyStatus status)
@@ -1111,24 +1188,26 @@ internal sealed class WeeklyRankChart : Control
     private readonly Color ink, track;
     private readonly Color fill = StudioTheme.Focus;
     private readonly Func<DateTime, DateTime> local;
-    private List<ActivityJournal.RankedFocus> rows = new List<ActivityJournal.RankedFocus>();
+    private List<ActivityJournal.RankedDay> rows = new List<ActivityJournal.RankedDay>();
 
     internal WeeklyRankChart(Color ink, Color track, Func<DateTime, DateTime> local)
     {
         this.ink = ink;
         this.track = track;
         this.local = local;
-        AccessibleName = Locale.T("Top 5 buổi tập trung");
+        AccessibleName = Locale.T("Top 5 ngày học nhiều nhất");
         DoubleBuffered = true;
     }
 
-    internal void ShowRanking(List<ActivityJournal.RankedFocus> entries)
+    internal void ShowRanking(List<ActivityJournal.RankedDay> entries)
     {
         rows = entries;
         var summaries = new List<string>();
         foreach (var row in rows)
-            summaries.Add(local(row.Start).ToString("dd/MM HH:mm") + " " + JournalWindow.Duration(row.Ticks));
-        AccessibleDescription = summaries.Count > 0 ? string.Join(", ", summaries) : Locale.T("Chưa có buổi tập trung được ghi chi tiết.");
+            summaries.Add(Locale.Weekday(((int)row.Date.DayOfWeek + 6) % 7) + " " +
+                local(row.Date).ToString("dd/MM") + " " + JournalWindow.Duration(row.Ticks));
+        AccessibleDescription = summaries.Count > 0 ? string.Join(", ", summaries) :
+            Locale.T("Chưa có ngày tập trung nào trong tuần này.");
         Invalidate();
     }
 
@@ -1139,11 +1218,11 @@ internal sealed class WeeklyRankChart : Control
         int rowHeight = content.Height / 6;
         var flags = TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine;
         using (var title = new Font(Font, FontStyle.Bold))
-            TextRenderer.DrawText(e.Graphics, Locale.T("Top 5 buổi tập trung"), title,
+            TextRenderer.DrawText(e.Graphics, Locale.T("Top 5 ngày học nhiều nhất"), title,
                 new Rectangle(content.Left, content.Top, content.Width, rowHeight), ink, flags);
         if (rows.Count == 0)
         {
-            TextRenderer.DrawText(e.Graphics, Locale.T("Chưa có buổi tập trung được ghi chi tiết."), Font,
+            TextRenderer.DrawText(e.Graphics, Locale.T("Chưa có ngày tập trung nào trong tuần này."), Font,
                 new Rectangle(content.Left, content.Top + rowHeight, content.Width, rowHeight), ink, flags);
             return;
         }
@@ -1158,7 +1237,8 @@ internal sealed class WeeklyRankChart : Control
             {
                 var focus = rows[i];
                 int top = content.Top + (i + 1) * rowHeight;
-                string date = (i + 1) + ".  " + local(focus.Start).ToString("dd/MM  HH:mm");
+                string date = (i + 1) + ".  " + Locale.Weekday(((int)focus.Date.DayOfWeek + 6) % 7) +
+                    " · " + local(focus.Date).ToString("dd/MM");
                 TextRenderer.DrawText(e.Graphics, date, Font, new Rectangle(content.Left, top, start - content.Left - 5, rowHeight), ink, flags);
                 int barHeight = Math.Max(4, rowHeight / 2);
                 int y = top + (rowHeight - barHeight) / 2;

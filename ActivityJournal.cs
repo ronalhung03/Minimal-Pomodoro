@@ -261,9 +261,35 @@ internal sealed class ActivityJournal
         return ranked;
     }
 
+    internal List<RankedDay> RankDays(DateTime from, DateTime to, TimeSpan now)
+    {
+        var ranked = new List<RankedDay>();
+        for (DateTime date = from.Date; date < to.Date; date = date.AddDays(1))
+        {
+            long focus = GetDay(date, now, false).FocusTicks;
+            if (focus > 0)
+                ranked.Add(new RankedDay { Date = date, Ticks = focus });
+        }
+
+        ranked.Sort(delegate(RankedDay left, RankedDay right)
+        {
+            int order = right.Ticks.CompareTo(left.Ticks);
+            return order != 0 ? order : left.Date.CompareTo(right.Date);
+        });
+        if (ranked.Count > 5)
+            ranked.RemoveRange(5, ranked.Count - 5);
+        return ranked;
+    }
+
     internal sealed class RankedFocus
     {
         internal DateTime Start;
+        internal long Ticks;
+    }
+
+    internal sealed class RankedDay
+    {
+        internal DateTime Date;
         internal long Ticks;
     }
 

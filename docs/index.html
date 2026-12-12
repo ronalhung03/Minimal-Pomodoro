@@ -21,7 +21,7 @@
         <span class="eyebrow"><span class="eyebrow-mark">✳</span> BUILT FOR STUDY & WORK</span>
         <h1>Ever wish your timer lived right on your <em>Windows taskbar?</em></h1>
         <p class="hero-copy">We get it. Switching windows just to check your study or work timer breaks your flow. Minimal Pomodoro keeps the countdown in the notification area—always a glance away, never another system to manage.</p>
-        <div class="actions"><a class="button primary" href="https://github.com/ronalhung03/Minimal-Pomodoro/releases/latest/download/Minimal-Pomodoro-2.0.12-Windows-x64.zip">Download for Windows <span aria-hidden="true">↗</span></a><a class="button secondary" href="#features">See how it works</a></div>
+        <div class="actions"><a class="button primary" href="https://github.com/ronalhung03/Minimal-Pomodoro/releases/latest/download/Minimal-Pomodoro-Windows-x64.zip">Download for Windows <span aria-hidden="true">↗</span></a><a class="button secondary" href="#features">See how it works</a></div>
         <p class="hero-note"><strong>Free and open source.</strong> Windows 10/11 · x64 · The app interface also supports Vietnamese.</p>
       </div>
       <div class="hero-art"><img class="hero-shot" src="assets/timer.png" alt="Minimal Pomodoro timer with a clear countdown, pause control, and focus presets"><span class="hero-chip">A quick glance. Back to work.</span></div>
@@ -35,10 +35,9 @@
             <button class="feature-tab" type="button" aria-pressed="true" data-feature="0"><strong>01 · Timer in the tray</strong><span>Check the countdown without changing windows.</span></button>
             <button class="feature-tab" type="button" aria-pressed="false" data-feature="1"><strong>02 · Your focus length</strong><span>Choose a preset or set the time that suits you.</span></button>
             <button class="feature-tab" type="button" aria-pressed="false" data-feature="2"><strong>03 · Daily progress</strong><span>See time focused, goal progress, and sessions.</span></button>
-            <button class="feature-tab" type="button" aria-pressed="false" data-feature="3"><strong>04 · Weekly rhythm</strong><span>Compare your days and find your strongest sessions.</span></button>
-            <button class="feature-tab" type="button" aria-pressed="false" data-feature="4"><strong>05 · Monthly heatmap</strong><span>Spot active days and days you missed your goal.</span></button>
-            <button class="feature-tab" type="button" aria-pressed="false" data-feature="5"><strong>06 · Year in review</strong><span>Compare focus and break time across the year.</span></button>
-            <span class="feature-counter" id="feature-count">01 / 06</span>
+            <button class="feature-tab" type="button" aria-pressed="false" data-feature="3"><strong>04 · Monthly heatmap</strong><span>Spot active days and days you missed your goal.</span></button>
+            <button class="feature-tab" type="button" aria-pressed="false" data-feature="4"><strong>05 · Year in review</strong><span>Compare focus and break time across the year.</span></button>
+            <span class="feature-counter" id="feature-count">01 / 05</span>
           </div>
           <div class="feature-display" role="tabpanel" aria-live="polite">
             <div class="screen-stage"><img id="feature-image" src="assets/timer.png" alt="Focus timer with pause control and duration presets"></div>
@@ -55,7 +54,7 @@
     </section>
     <section class="section" id="privacy"><div class="wrap privacy"><div><span class="kicker">PRIVATE BY DEFAULT</span><h2>Your study history stays yours.</h2><p>No account, ads, analytics, or cloud sync. Your settings and journal are stored locally on your PC in %LOCALAPPDATA%\PixelPomodoro. Free to use and open source under the MIT License.</p></div><div class="privacy-icon"><img src="assets/tomato.svg" alt=""></div></div></section>
     <section class="section" style="padding-top:0"><div class="wrap"><div class="section-head"><span class="kicker">GOOD TO KNOW</span><h2>A few quick answers.</h2></div><div class="faq"><details><summary>Where is the timer if I cannot see it?</summary><p>It runs in the Windows notification area. Open the small ^ arrow beside the clock to find hidden tray icons.</p></details><details><summary>Does it cost anything?</summary><p>No. The app is free to use, with no subscription or in-app purchases.</p></details><details><summary>Why might Windows show a warning?</summary><p>This release is not code-signed, so SmartScreen may show an unknown-publisher warning. The release ZIP includes the source code and a SHA-256 checksum for review.</p></details><details><summary>How do I remove it?</summary><p>Quit from the tray menu and delete the extracted folder. To remove your local journal too, delete %LOCALAPPDATA%\PixelPomodoro.</p></details></div></div></section>
-    <section class="wrap cta"><div><h2>Make starting the easy part.</h2><p>A tiny timer for the study and work already in front of you.</p></div><a class="button primary" href="https://github.com/ronalhung03/Minimal-Pomodoro/releases/latest/download/Minimal-Pomodoro-2.0.12-Windows-x64.zip">Get the free app ↗</a></section>
+    <section class="wrap cta"><div><h2>Make starting the easy part.</h2><p>A tiny timer for the study and work already in front of you.</p></div><a class="button primary" href="https://github.com/ronalhung03/Minimal-Pomodoro/releases/latest/download/Minimal-Pomodoro-Windows-x64.zip">Get the free app ↗</a></section>
   </main>
   <footer class="wrap footer"><span>© 2026 Minimal Pomodoro · MIT License · App interface available in English and Vietnamese</span><span><a href="https://github.com/ronalhung03/Minimal-Pomodoro">Source code</a> · <a href="https://github.com/ronalhung03/Minimal-Pomodoro/releases">Releases</a></span></footer>
   <script>
@@ -64,7 +63,6 @@
         {image:'assets/timer.png',alt:'English timer window showing the countdown, pause control, and preset durations',title:'A timer that stays in sight',description:'A live countdown in the Windows notification area, so checking the time does not interrupt your flow.'},
         {image:'assets/goal.png',alt:'Set a daily focus goal with a clear hours and minutes control',title:'A daily goal that feels simple',description:'Set your study target in 30-minute steps, choose a preset, and adjust it as your day changes.'},
         {image:'assets/day.png',alt:'Daily journal with focus progress, a goal bar, and session history',title:'Know how today is going',description:'See focused time against your goal, the sessions you completed, and how your breaks fit in.'},
-        {image:'assets/week.png',alt:'Weekly journal with a seven-day chart and top five focus sessions',title:'Find your weekly rhythm',description:'Compare your days in one compact chart, then see which focus sessions went the longest.'},
         {image:'assets/month.png',alt:'Monthly heatmap with a cell for each day and goal status colors',title:'Spot patterns across the month',description:'A calendar heatmap makes active days, goal days, and missed days easy to recognize.'},
         {image:'assets/year.png',alt:'Year journal comparing focus and break time across twelve months',title:'See the year in one view',description:'Compare focus and break time across the months, then open a month for its daily detail.'}
       ];
