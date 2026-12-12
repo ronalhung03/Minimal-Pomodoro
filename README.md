@@ -1,41 +1,37 @@
 # Minimal Pomodoro
 
-**A tiny pixel tomato. One clear timer. Less setup between you and starting.**
+**Ever wish your focus timer lived right on your Windows taskbar?**
 
-Pomodoro should help you begin, not give you another system to manage. Pick a focus length, start, and keep the countdown in the Windows tray. No account, task setup, subscription, or complicated workflow.
+Switching windows just to check your study or work timer breaks your flow. Minimal Pomodoro keeps the countdown in the notification area: always a glance away, never another productivity system to manage.
 
 <p align="center">
   <a href="https://github.com/ronalhung03/Minimal-Pomodoro/releases/latest"><strong>Download for Windows</strong></a>
   &nbsp; · &nbsp;
-  <a href="https://ronalhung03.github.io/Minimal-Pomodoro/">Open the quick guide</a>
+  <a href="https://ronalhung03.github.io/Minimal-Pomodoro/">Explore the app</a>
 </p>
 
-![Minimal Pomodoro timer with pixel tomato and focus countdown](docs/assets/timer.png)
+![Minimal Pomodoro timer](docs/assets/timer.png)
 
 ## Start in three steps
 
 1. Download the Windows x64 ZIP from [Releases](https://github.com/ronalhung03/Minimal-Pomodoro/releases/latest) and extract it.
-2. Open `Minimal-Pomodoro.exe`.
+2. Open `Minimal-Pomodoro.exe` — no administrator access needed.
 3. Choose **25, 30, 45, 60, or 90 minutes**, then start focusing.
 
-The app stays in the Windows notification area. If you do not see the tomato timer, open the `^` tray overflow beside the clock.
+The app runs in the Windows notification area. If you do not see the timer, open the `^` overflow beside the clock.
 
-## Keep the rhythm simple
+## Focus, rest, review
 
-- **Focus:** choose a preset or enter a duration. The tray clock shows the time left.
-- **Break:** when focus ends, choose 5, 10, 15 minutes, or enter your own. The tray turns green while break time runs.
-- **Pause:** the timer turns yellow so you can see it is paused. Resume when ready.
-- **Journal:** review focus and break time by day, week, month, or year. The month view uses a compact activity heatmap; the year view compares focus and break time.
+- **Focus:** choose a preset or enter a duration. The tray clock updates as time passes.
+- **Break:** when focus ends, choose 5, 10, 15 minutes, or enter your own duration. The tray turns green while you rest.
+- **Pause:** the timer turns yellow. Resume when you are ready.
+- **Journal:** review focus and break time by day, week, month, and year. See sessions, a monthly heatmap, weekly highlights, and a yearly comparison.
 
-![Monthly journal heatmap](docs/assets/month.png)
+## Designed to stay out of your way
 
-![Yearly focus and break chart](docs/assets/year.png)
+No account, ads, subscription, or cloud sync. Your settings and journal stay on your computer in `%LOCALAPPDATA%\PixelPomodoro`. The app is free and open source under the [MIT License](LICENSE). The app interface supports **English and Vietnamese**.
 
-## Small by design
-
-No account, ads, subscription, or network sync. Your settings and journal stay on your computer in `%LOCALAPPDATA%\PixelPomodoro`. The app is free under the [MIT License](LICENSE).
-
-**Windows note:** this release is not code-signed. SmartScreen may show an unknown-publisher warning. The release ZIP includes a SHA-256 checksum and the source code; you can review them before running the app.
+**Windows note:** this release is not code-signed, so SmartScreen may show an unknown-publisher warning. The release ZIP includes the source code and a SHA-256 checksum for review.
 
 ## Build from source
 
@@ -44,10 +40,6 @@ Windows 10/11 x64 with .NET Framework 4.x:
 ```powershell
 .\build.ps1 -OutputName Minimal-Pomodoro.exe
 ```
-
-## Language
-
-The app supports Vietnamese and English. Open the tray context menu and choose your language.
 
 ---
 
