@@ -88,12 +88,22 @@ internal sealed class StudioButton : Button
         if (pressed && Enabled)
             tint = Color.FromArgb(tint.R * 9 / 10, tint.G * 9 / 10, tint.B * 9 / 10);
         var body = new Rectangle(1, 1, Width - 3, Height - 3);
-        StudioTheme.CardShape(e.Graphics, body, Math.Max(4, Height / 4), tint, tint);
+        int radius = Math.Max(4, Height / 4);
+        StudioTheme.CardShape(e.Graphics, body, radius, tint, tint);
+        if (Focused && ShowFocusCues)
+        {
+            int inset = Math.Max(2, Height / 12);
+            var ring = Rectangle.Inflate(body, -inset, -inset);
+            var before = e.Graphics.SmoothingMode;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var path = StudioTheme.Round(ring, Math.Max(2, radius - inset)))
+            using (var outline = new Pen(ForeColor, Math.Max(1.5f, Height / 22f)))
+                e.Graphics.DrawPath(outline, path);
+            e.Graphics.SmoothingMode = before;
+        }
         TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, ForeColor,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
             TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
-        if (Focused && ShowFocusCues)
-            ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -4, -4), ForeColor, tint);
     }
 
     protected override void OnMouseEnter(EventArgs e)

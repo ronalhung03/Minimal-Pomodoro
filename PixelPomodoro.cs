@@ -12,8 +12,8 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Minimal Pomodoro")]
 [assembly: AssemblyProduct("Minimal Pomodoro")]
 [assembly: AssemblyDescription("A small Pomodoro timer for the Windows notification area")]
-[assembly: AssemblyVersion("2.0.24.0")]
-[assembly: AssemblyFileVersion("2.0.24.0")]
+[assembly: AssemblyVersion("2.0.26.0")]
+[assembly: AssemblyFileVersion("2.0.26.0")]
 
 internal static class Program
 {
@@ -775,10 +775,10 @@ internal sealed class TrayTimer : ApplicationContext
             }
             else if (rest)
             {
-                baseColor = Color.FromArgb(20, 56, 43);
-                accentColor = Mint;
-                splitColor = Color.FromArgb(35, 87, 67);
-                digitColor = Color.FromArgb(224, 255, 230);
+                baseColor = Mint;
+                accentColor = Color.FromArgb(26, 100, 66);
+                splitColor = Color.FromArgb(129, 208, 154);
+                digitColor = StudioTheme.MintText;
             }
 
             using (var graphics = Graphics.FromImage(bitmap))
@@ -882,7 +882,8 @@ internal sealed class TrayTimer : ApplicationContext
         foreach (ClockFace style in Enum.GetValues(typeof(ClockFace)))
         {
             VerifyFacePixel(style, TomatoMood.Focus, false, 1, 14, Ink);
-            VerifyFacePixel(style, TomatoMood.Rest, false, 1, 14, Color.FromArgb(20, 56, 43));
+            VerifyFacePixel(style, TomatoMood.Rest, false, 1, 14, Mint);
+            VerifyFacePixel(style, TomatoMood.Rest, false, 1, 5, StudioTheme.MintText);
             VerifyFacePixel(style, TomatoMood.Paused, false, 1, 14, PauseGold);
             VerifyFacePixel(style, TomatoMood.RestPaused, false, 1, 14, PauseGold);
             VerifyFacePixel(style, TomatoMood.Focus, true, 1, 14, Color.FromArgb(166, 24, 49));

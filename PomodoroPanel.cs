@@ -172,6 +172,8 @@ internal sealed class PomodoroPanel : Form
             clockColor = dark ? Color.FromArgb(255, 208, 109) : Color.FromArgb(143, 91, 0);
         else if (warning)
             clockColor = dark ? Color.FromArgb(255, 115, 129) : Color.FromArgb(188, 31, 59);
+        else if (nextMood == TomatoMood.Rest)
+            clockColor = dark ? StudioTheme.Mint : StudioTheme.MintText;
         if (time.ForeColor != clockColor)
             time.ForeColor = clockColor;
         if (time.Text != text)
@@ -481,6 +483,14 @@ internal sealed class PomodoroPanel : Form
                 if (view.tomato.Mood != state)
                     Environment.Exit(12);
             }
+
+            view.UpdateClock("05:00", TomatoMood.Rest, 25);
+            Color restDigits = view.theme.Dark ? StudioTheme.Mint : StudioTheme.MintText;
+            if (view.time.ForeColor != restDigits || view.time.BackColor != view.theme.RestWash)
+                Environment.Exit(89);
+            view.UpdateClock("00:02", TomatoMood.Rest, 25, true);
+            if (view.time.ForeColor == restDigits)
+                Environment.Exit(89);
         }
     }
 }
