@@ -4,6 +4,7 @@ using System.IO;
 
 internal sealed class ActivityJournal
 {
+    private const byte DeleteDayRowKind = 6;
     private readonly string path;
     private readonly TimeZoneInfo zone;
     private readonly SortedList<DateTime, int> goals = new SortedList<DateTime, int>();
@@ -230,6 +231,33 @@ internal sealed class ActivityJournal
         return day;
     }
 
+    internal bool CanDeleteDayRow(bool imported, long id)
+    {
+        return imported || id != session ||
+            (mood != TomatoMood.Focus && mood != TomatoMood.Paused &&
+             mood != TomatoMood.Rest && mood != TomatoMood.RestPaused);
+    }
+
+    internal bool DeleteDayRow(DateTime date, byte kind, long id)
+    {
+        DayActivity day;
+        if (kind < 1 || kind > 3 || !CanDeleteDayRow(kind == 3, id) ||
+            !days.TryGetValue(date.Date, out day) ||
+            !day.Entries.Exists(entry => entry.Kind == kind && entry.Session == id))
+            return false;
+
+        var deletion = new Entry { Kind = DeleteDayRowKind, Date = date.Date,
+            Start = date.Date, Session = id, Value = kind };
+        // Commit the marker before updating the displayed totals.
+        pending.Add(deletion);
+        if (!Save())
+        {
+            pending.RemoveAt(pending.Count - 1);
+            return false;
+        }
+        Add(deletion, false);
+        return true;
+    }
 
     internal List<RankedFocus> RankFocus(DateTime from, DateTime to, TimeSpan now)
     {
@@ -306,7 +334,13 @@ internal sealed class ActivityJournal
         }
         else if (entry.Kind == 5)
             skipped.Add(entry.Date);
-        else if (entry.Kind != 6)
+        else if (entry.Kind == DeleteDayRowKind)
+        {
+            DayActivity day;
+            if (entry.Value >= 1 && entry.Value <= 3 && days.TryGetValue(entry.Date, out day))
+                day.RemoveRow((byte)entry.Value, entry.Session);
+        }
+        else
         {
             DayActivity day;
             if (!days.TryGetValue(entry.Date, out day))
@@ -503,6 +537,18 @@ internal sealed class ActivityJournal
                 JournalWindow.Duration(TimeSpan.FromMinutes(25).Ticks) != "00:25" ||
                 JournalWindow.Duration(TimeSpan.FromHours(751).Add(TimeSpan.FromMinutes(1)).Ticks) != "751:01")
                 Environment.Exit(45);
+
+            // Delete one date's portion of a session that crossed midnight.
+            long id = log.GetDay(utc, zero, true).Entries.Find(entry => entry.Kind == 1).Session;
+            if (!log.DeleteDayRow(tomorrow, 1, id) || log.DeleteDayRow(tomorrow, 1, id))
+                Environment.Exit(85);
+            log = new ActivityJournal(path, TimeZoneInfo.Utc);
+            log.Restore(new Countdown(5), zero, transition);
+            var afterDelete = log.GetDay(tomorrow, zero, true);
+            if (log.GetDay(utc, zero, false).FocusTicks != minute.Ticks * 2 ||
+                afterDelete.FocusTicks != minute.Ticks * 5 || afterDelete.FocusCount != 1 ||
+                afterDelete.RestTicks != minute.Ticks * 2 || afterDelete.RestCount != 1)
+                Environment.Exit(86);
         }
         finally
         {
@@ -555,6 +601,15 @@ internal sealed class ActivityJournal
         internal long FocusTicks, RestTicks;
         internal int FocusCount, RestCount;
         internal readonly List<Entry> Entries = new List<Entry>();
+
+        internal void RemoveRow(byte kind, long id)
+        {
+            Entries.RemoveAll(entry => entry.Kind == kind && entry.Session == id);
+            FocusTicks = RestTicks = 0;
+            FocusCount = RestCount = 0;
+            foreach (var entry in Entries)
+                Apply(entry, false);
+        }
 
         internal void Apply(Entry entry, bool details)
         {

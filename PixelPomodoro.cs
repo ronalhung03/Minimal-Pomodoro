@@ -7,12 +7,13 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Minimal Pomodoro")]
 [assembly: AssemblyProduct("Minimal Pomodoro")]
 [assembly: AssemblyDescription("A small Pomodoro timer for the Windows notification area")]
-[assembly: AssemblyVersion("2.0.14.0")]
-[assembly: AssemblyFileVersion("2.0.14.0")]
+[assembly: AssemblyVersion("2.0.21.0")]
+[assembly: AssemblyFileVersion("2.0.21.0")]
 
 internal static class Program
 {
@@ -244,6 +245,9 @@ internal sealed class TrayTimer : ApplicationContext
     private readonly ToolStripMenuItem status = new ToolStripMenuItem();
     private readonly ToolStripMenuItem today = new ToolStripMenuItem { Enabled = false };
     private readonly ToolStripMenuItem toggle = new ToolStripMenuItem();
+    private readonly ToolStripMenuItem startWithWindows = new ToolStripMenuItem();
+    private const string StartupKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string StartupValue = "Minimal Pomodoro";
     private static readonly byte[] FocusAlert = CreateAlert(new[] { 880, 1047, 1319 }, 2100);
     private static readonly byte[] RestAlert = CreateAlert(new[] { 784 }, 3600);
     private static readonly object SoundLock = new object();
@@ -272,9 +276,11 @@ internal sealed class TrayTimer : ApplicationContext
             RefreshClock();
             DateTime now = DateTime.UtcNow;
             var summary = journal.GetDay(journal.Local(now).Date, uptime.Elapsed, false);
+            startWithWindows.Checked = IsStartupRegistered();
             today.Text = Locale.T("Hôm nay · ") + Locale.Sessions(summary.FocusCount) + " · " + JournalWindow.Duration(summary.FocusTicks);
         };
         toggle.Click += delegate { Toggle(); };
+        startWithWindows.Click += delegate { SetStartup(!IsStartupRegistered()); };
         ConfigureMenu();
         tray.ContextMenuStrip = menu;
         clickDelay.Interval = SystemInformation.DoubleClickTime;
@@ -329,7 +335,7 @@ internal sealed class TrayTimer : ApplicationContext
         menu.Items.CopyTo(old, 0);
         menu.Items.Clear();
         foreach (var item in old)
-            if (item != status && item != today && item != toggle)
+            if (item != status && item != today && item != toggle && item != startWithWindows)
                 item.Dispose();
 
         menu.Items.Add(status);
@@ -350,6 +356,9 @@ internal sealed class TrayTimer : ApplicationContext
                 item.Checked = (ClockFace)item.Tag == face;
         };
         menu.Items.Add(faces);
+        menu.Items.Add(Locale.T("Ghim đồng hồ vào thanh tác vụ…"), null, delegate { OpenTaskbarSettings(); });
+        startWithWindows.Text = Locale.T("Khởi động cùng Windows");
+        menu.Items.Add(startWithWindows);
         var soundMenu = new ToolStripMenuItem(Locale.T("Thử âm báo"));
         soundMenu.DropDownItems.Add(Locale.T("Hết giờ tập trung"), null, delegate { PlayAlert(FocusAlert); });
         soundMenu.DropDownItems.Add(Locale.T("Hết giờ nghỉ"), null, delegate { PlayAlert(RestAlert); });
@@ -365,6 +374,68 @@ internal sealed class TrayTimer : ApplicationContext
             menu.BeginInvoke(new Action(delegate { ChangeLanguage(true); }));
         }) { Checked = Locale.English });
         menu.Items.Insert(menu.Items.Count - 1, language);
+    }
+
+    private static string StartupCommand
+    {
+        get { return "\"" + Application.ExecutablePath + "\""; }
+    }
+
+    private static bool IsStartupRegistered()
+    {
+        try
+        {
+            using (var key = Registry.CurrentUser.OpenSubKey(StartupKey))
+            {
+                return key != null && String.Equals(key.GetValue(StartupValue) as string,
+                    StartupCommand, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+        catch (System.Security.SecurityException) { return false; }
+    }
+
+    private void SetStartup(bool enabled)
+    {
+        try
+        {
+            if (enabled && StartupCommand.Length > 260)
+                throw new IOException();
+
+            using (var key = Registry.CurrentUser.CreateSubKey(StartupKey))
+            {
+                if (key == null)
+                    throw new IOException();
+                if (enabled)
+                    key.SetValue(StartupValue, StartupCommand, RegistryValueKind.String);
+                else
+                    key.DeleteValue(StartupValue, false);
+            }
+            startWithWindows.Checked = enabled;
+        }
+        catch (IOException) { ShowStartupError(); }
+        catch (UnauthorizedAccessException) { ShowStartupError(); }
+        catch (System.Security.SecurityException) { ShowStartupError(); }
+    }
+
+    private static void ShowStartupError()
+    {
+        MessageBox.Show(Locale.T("Không lưu được cài đặt tự khởi động."), Program.AppName,
+            MessageBoxButtons.OK, MessageBoxIcon.Warning);
+    }
+
+    private static void OpenTaskbarSettings()
+    {
+        try
+        {
+            using (Process.Start(new ProcessStartInfo("ms-settings:taskbar") { UseShellExecute = true })) { }
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            MessageBox.Show(Locale.T("Bấm chuột phải vào thanh tác vụ, chọn Cài đặt thanh tác vụ rồi bật Minimal Pomodoro trong phần biểu tượng khay hệ thống."),
+                Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
     }
 
     private void ChangeLanguage(bool english)

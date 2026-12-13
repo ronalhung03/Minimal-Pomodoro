@@ -19,7 +19,13 @@ internal sealed class JournalWindow : Form
     private bool settingMonth;
     private readonly Label headline = new Label();
     private readonly Label secondary = new Label();
+    private readonly Label headlineUnit = new Label();
     private readonly ListView dayEntries = new ListView();
+    private readonly Panel dayTools = new Panel();
+    private readonly ComboBox typeFilter = new ComboBox(), statusFilter = new ComboBox();
+    private readonly StudioButton deleteRow = new StudioButton();
+    private readonly List<DayRow> dayRows = new List<DayRow>();
+    private int durationSort;
     private readonly ImageList dayRowHeight = new ImageList();
     private readonly Font tableStrong = new Font("Segoe UI Semibold", 11);
     private readonly ListView monthEntries = new ListView();
@@ -105,7 +111,11 @@ internal sealed class JournalWindow : Form
         goal.AccessibleName = Locale.T("Lưu mục tiêu từ hôm nay");
         SetLabel(headline, 18, 80, 508, 32, ink);
         headline.Font = summaryType;
+        headline.TextAlign = ContentAlignment.MiddleLeft;
         SetLabel(secondary, 18, 115, 508, 39, muted);
+        SetLabel(headlineUnit, 0, 0, 0, 0, muted);
+        headlineUnit.Font = chartType;
+        headlineUnit.TextAlign = ContentAlignment.MiddleLeft;
 
         dayChart = new BatteryChart(ink, surface);
         dayChart.SetBounds(18, 159, 428, 68);
@@ -138,12 +148,13 @@ internal sealed class JournalWindow : Form
         Controls.Add(mascot);
         mascot.BringToFront();
 
-        ConfigureList(dayEntries, Locale.T("Lượt trong ngày"), Locale.T("Thời lượng"), Locale.T("Trạng thái"));
+        ConfigureList(dayEntries, Locale.T("Lượt trong ngày"), DurationHeader, Locale.T("Trạng thái"));
         dayRowHeight.ImageSize = new Size(1, 28);
         dayEntries.SmallImageList = dayRowHeight;
         dayEntries.OwnerDraw = true;
         dayEntries.DrawColumnHeader += DrawDayHeader;
         dayEntries.DrawSubItem += DrawDayCell;
+        ConfigureDayTools();
         ConfigureList(monthEntries, Locale.T("Ngày"), Locale.T("Tập trung"), Locale.T("Nghỉ"));
         monthEntries.SmallImageList = dayRowHeight;
         monthEntries.OwnerDraw = true;
@@ -195,6 +206,55 @@ internal sealed class JournalWindow : Form
         list.Columns.Add(third, 160);
         list.Visible = false;
         Controls.Add(list);
+    }
+
+    private void ConfigureDayTools()
+    {
+        dayTools.BackColor = theme.Card;
+        dayTools.Visible = false;
+        Controls.Add(dayTools);
+        ConfigureFilter(typeFilter, "Lọc loại", Locale.T("Mọi loại"), Locale.T("Tập trung"), Locale.T("Nghỉ"));
+        ConfigureFilter(statusFilter, "Lọc trạng thái", Locale.T("Mọi trạng thái"),
+            DailyStatusText(DailyStatus.Complete), DailyStatusText(DailyStatus.EndedEarly),
+            DailyStatusText(DailyStatus.Logged), DailyStatusText(DailyStatus.Imported));
+
+        deleteRow.Text = Locale.T("Xóa");
+        deleteRow.AccessibleName = Locale.T("Xóa dòng đã chọn");
+        deleteRow.BackColor = theme.FocusWash;
+        deleteRow.ForeColor = ink;
+        deleteRow.Enabled = false;
+        deleteRow.Click += delegate { ConfirmDeleteDayRow(); };
+        dayTools.Controls.Add(deleteRow);
+        dayEntries.SelectedIndexChanged += delegate { UpdateDeleteButton(); };
+        dayEntries.ColumnClick += delegate(object sender, ColumnClickEventArgs e)
+        {
+            if (e.Column != 1)
+                return;
+            durationSort = durationSort == 0 ? -1 : durationSort == -1 ? 1 : 0;
+            dayEntries.Columns[1].Text = DurationHeader;
+            RenderDayRows();
+        };
+    }
+
+    private string DurationHeader
+    {
+        get
+        {
+            return Locale.T("Thời lượng (phút:giây)") +
+                (durationSort < 0 ? " ↓" : durationSort > 0 ? " ↑" : " ↕");
+        }
+    }
+
+    private void ConfigureFilter(ComboBox filter, string accessibleName, params string[] options)
+    {
+        filter.DropDownStyle = ComboBoxStyle.DropDownList;
+        filter.BackColor = theme.Card;
+        filter.ForeColor = ink;
+        filter.Items.AddRange(options);
+        filter.SelectedIndex = 0;
+        filter.AccessibleName = Locale.T(accessibleName);
+        filter.SelectedIndexChanged += delegate { RenderDayRows(); };
+        dayTools.Controls.Add(filter);
     }
 
     private DateTime Today { get { return journal.Local(DateTime.UtcNow).Date; } }
@@ -327,8 +387,11 @@ internal sealed class JournalWindow : Form
             secondary.Height = (view == 1 ? 24 : 39) * ClientSize.Height / 472;
             mascot.Visible = view == 0;
             dayEntries.Visible = view == 0;
+            dayTools.Visible = view == 0;
             monthEntries.Visible = view == 2;
             headline.Visible = secondary.Visible = view != 3;
+            headlineUnit.Hide();
+            secondary.Top = (view == 2 ? 128 : 115) * ClientSize.Height / 472;
             yearChart.Visible = view == 3;
             headline.Width = secondary.Width = view == 2 ? heatmap.Left - headline.Left - 12 : entries.Width;
             presentedView = view;
@@ -352,11 +415,19 @@ internal sealed class JournalWindow : Form
         int rowHeight = Math.Max(bodyType.Height + 8, height * 28 / 472);
         if (dayRowHeight.ImageSize.Height != rowHeight)
             dayRowHeight.ImageSize = new Size(1, rowHeight);
-        dayEntries.Top = dayChart.Bottom + 16;
+        int gap = Math.Max(6, height * 8 / 472);
+        int toolHeight = Math.Max(typeFilter.PreferredHeight, statusFilter.PreferredHeight);
+        dayTools.SetBounds(dayEntries.Left, dayChart.Bottom + 16, dayEntries.Width, toolHeight);
+        int filterWidth = dayTools.Width * 30 / 100;
+        typeFilter.SetBounds(gap, 0, filterWidth, toolHeight);
+        statusFilter.SetBounds(gap * 2 + filterWidth, 0, filterWidth, toolHeight);
+        int deleteWidth = dayTools.Width * 15 / 100;
+        deleteRow.SetBounds(dayTools.Width - gap - deleteWidth, 0, deleteWidth, toolHeight);
+        dayEntries.Top = dayTools.Bottom + gap / 2;
         dayEntries.Height = height - dayEntries.Top - 20;
         int contentWidth = Math.Max(1, dayEntries.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 2);
-        dayEntries.Columns[0].Width = contentWidth * 43 / 100;
-        dayEntries.Columns[1].Width = contentWidth * 20 / 100;
+        dayEntries.Columns[0].Width = contentWidth * 33 / 100;
+        dayEntries.Columns[1].Width = contentWidth * 34 / 100;
         dayEntries.Columns[2].Width = contentWidth - dayEntries.Columns[0].Width - dayEntries.Columns[1].Width;
         monthEntries.Top = heatmap.Bottom + 10;
         monthEntries.Height = height - monthEntries.Top - 20;
@@ -384,8 +455,10 @@ internal sealed class JournalWindow : Form
             ranking.ShowRanking(journal.RankDays(from, to, now));
         }
 
-        headline.Text = Locale.T("Tập trung ") + Duration(weekTotals.Focus) + " · " + Locale.Sessions(weekTotals.FocusCount);
-        secondary.Text = weekTotals.Reached + "/" + weekTotals.TargetDays + Locale.T(" ngày đạt · ") +
+        headline.Text = Locale.T("Tập trung ") + Duration(weekTotals.Focus);
+        ShowFocusUnit(weekTotals.Focus);
+        secondary.Text = Locale.Sessions(weekTotals.FocusCount) + " · " +
+            weekTotals.Reached + "/" + weekTotals.TargetDays + Locale.T(" ngày đạt · ") +
             weekTotals.Exceeded + Locale.T(" ngày vượt");
     }
 
@@ -429,6 +502,7 @@ internal sealed class JournalWindow : Form
 
         headline.Text = Locale.T("Tập trung ") + Duration(monthTotals.Focus);
         secondary.Text = Locale.T("Nghỉ ") + Duration(monthTotals.Rest);
+        ShowFocusUnit(monthTotals.Focus);
     }
 
     private struct ReportStamp
@@ -449,6 +523,7 @@ internal sealed class JournalWindow : Form
         int target = journal.Goal(selected);
         headline.Text = Locale.T("Tập trung ") + Duration(day.FocusTicks) + (target > 0 ?
             " / " + Duration((long)target * TimeSpan.TicksPerMinute) : "");
+        ShowFocusUnit(day.FocusTicks);
         secondary.Text = Locale.Sessions(day.FocusCount) + Locale.T(" hoàn tất · Nghỉ ") + Duration(day.RestTicks) +
             " · " + Locale.Breaks(day.RestCount);
         mascot.Mood = target > 0 && day.FocusTicks >= target * TimeSpan.TicksPerMinute ?
@@ -464,37 +539,138 @@ internal sealed class JournalWindow : Form
         if (!refreshRows)
             return;
 
-        int topRow = BeginRows();
-        var grouped = new Dictionary<long, Detail>();
-        var ordered = new List<Detail>();
+        dayRows.Clear();
+        DateTime date = selected.Date;
+        var focusRows = new Dictionary<long, DayRow>();
+        var breakRows = new Dictionary<long, DayRow>();
         foreach (var entry in day.Entries)
         {
             if (entry.Kind == 3)
             {
-                AddDayRow("", false, Duration(entry.Ticks), DailyStatus.Imported);
+                dayRows.Add(new DayRow { Date = date, Start = "", Kind = 3, Ticks = entry.Ticks,
+                    Session = entry.Session, Status = DailyStatus.Imported });
                 continue;
             }
 
-            Detail row;
+            var grouped = entry.Kind == 2 ? breakRows : focusRows;
+            DayRow row;
             if (!grouped.TryGetValue(entry.Session, out row))
             {
-                row = new Detail { Start = journal.Local(entry.Start), IsRest = entry.Kind == 2 };
+                row = new DayRow { Date = date, Start = journal.Local(entry.Start).ToString("HH:mm"),
+                    Kind = entry.Kind, Session = entry.Session, Status = DailyStatus.Logged };
                 grouped.Add(entry.Session, row);
-                ordered.Add(row);
+                dayRows.Add(row);
             }
             row.Ticks += entry.Ticks;
             if (entry.Value > 0)
-                row.Outcome = entry.Value;
+                row.Status = entry.Value == 1 ? DailyStatus.Complete : DailyStatus.EndedEarly;
         }
-        foreach (var row in ordered)
+        RenderDayRows();
+    }
+
+    private DayRow SelectedDayRow()
+    {
+        return dayEntries.SelectedItems.Count == 0 ? null : dayEntries.SelectedItems[0].Tag as DayRow;
+    }
+
+    private void RenderDayRows()
+    {
+        if (viewMode != 0 || presentedView != 0)
+            return;
+
+        DayRow previous = SelectedDayRow();
+        int top = dayEntries.Items.Count == 0 || dayEntries.TopItem == null ? 0 : dayEntries.TopItem.Index;
+        var visible = new List<int>();
+        for (int i = 0; i < dayRows.Count; i++)
         {
-            DailyStatus status = row.Outcome == 1 ? DailyStatus.Complete :
-                row.Outcome == 2 ? DailyStatus.EndedEarly : DailyStatus.Logged;
-            AddDayRow(row.Start.ToString("HH:mm"), row.IsRest, Duration(row.Ticks), status);
+            var row = dayRows[i];
+            if (typeFilter.SelectedIndex == 1 && row.Rest || typeFilter.SelectedIndex == 2 && !row.Rest)
+                continue;
+            if (statusFilter.SelectedIndex > 0 && statusFilter.SelectedIndex != (int)row.Status + 1)
+                continue;
+            visible.Add(i);
         }
-        if (entries.Items.Count == 0)
-            AddRow(Locale.T("Chưa có lượt nào"), "", "", null);
-        EndRows(topRow);
+        if (durationSort != 0)
+            visible.Sort(delegate(int left, int right)
+            {
+                int order = dayRows[left].Ticks.CompareTo(dayRows[right].Ticks);
+                return order == 0 ? left.CompareTo(right) : order * durationSort;
+            });
+
+        dayEntries.BeginUpdate();
+        try
+        {
+            dayEntries.Items.Clear();
+            foreach (int index in visible)
+            {
+                DayRow row = dayRows[index];
+                string type = row.Rest ? Locale.T("Nghỉ") : Locale.T("Tập trung");
+                string label = row.Start.Length > 0 ? row.Start + " · " + type : type;
+                AddRow(label, SessionDuration(row.Ticks), DailyStatusText(row.Status), row);
+                if (previous != null && previous.Date == row.Date && previous.Kind == row.Kind &&
+                    previous.Session == row.Session)
+                {
+                    var item = dayEntries.Items[dayEntries.Items.Count - 1];
+                    item.Selected = true;
+                    item.Focused = true;
+                }
+            }
+            if (visible.Count == 0)
+                AddRow(Locale.T(dayRows.Count == 0 ? "Chưa có lượt nào" : "Không có dòng khớp bộ lọc"), "", "", null);
+            if (top > 0 && top < dayEntries.Items.Count)
+                dayEntries.TopItem = dayEntries.Items[top];
+        }
+        finally { dayEntries.EndUpdate(); }
+        UpdateDeleteButton();
+    }
+
+    private void UpdateDeleteButton()
+    {
+        DayRow row = SelectedDayRow();
+        deleteRow.Enabled = row != null && journal.CanDeleteDayRow(row.Kind == 3, row.Session);
+    }
+
+    private void ConfirmDeleteDayRow()
+    {
+        DayRow row = SelectedDayRow();
+        if (row == null || !journal.CanDeleteDayRow(row.Kind == 3, row.Session))
+            return;
+
+        string type = Locale.T(row.Kind == 3 ? "Tổng từ bản trước" : row.Rest ? "Nghỉ" : "Tập trung");
+        using (var dialog = new Form
+        {
+            Text = Locale.T("Xóa dòng này?"), StartPosition = FormStartPosition.CenterParent,
+            FormBorderStyle = FormBorderStyle.FixedDialog, ClientSize = new Size(318, 166),
+            AutoScaleMode = AutoScaleMode.Dpi, AutoScaleDimensions = new SizeF(96, 96),
+            BackColor = theme.Card, ForeColor = ink, Font = chartType,
+            MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false
+        })
+        {
+            var tomato = new TomatoSprite { Mood = TomatoMood.Ready };
+            tomato.SetBounds(14, 12, 50, 50);
+            var title = new Label { Text = Locale.T("Xóa dòng này?"), Font = tableStrong };
+            title.SetBounds(74, 14, 230, 26);
+            string date = row.Date.ToString("dd/MM/yyyy");
+            var details = new Label { Text = type + " · " + SessionDuration(row.Ticks) + Environment.NewLine +
+                date + (row.Start.Length == 0 ? "" : " · " + row.Start), ForeColor = muted };
+            details.SetBounds(74, 42, 230, 50);
+            var cancel = new StudioButton { Text = Locale.T("Giữ lại"), DialogResult = DialogResult.No,
+                BackColor = surface, ForeColor = ink };
+            cancel.SetBounds(81, 111, 104, 36);
+            var confirm = new StudioButton { Text = Locale.T("Xóa"), DialogResult = DialogResult.Yes,
+                BackColor = StudioTheme.Primary, ForeColor = StudioTheme.PrimaryText };
+            confirm.SetBounds(194, 111, 104, 36);
+            dialog.Controls.AddRange(new Control[] { tomato, title, details, cancel, confirm });
+            dialog.AcceptButton = dialog.CancelButton = cancel;
+            dialog.ActiveControl = cancel;
+            if (dialog.ShowDialog(this) != DialogResult.Yes)
+                return;
+        }
+
+        if (journal.DeleteDayRow(row.Date, row.Kind, row.Session))
+            RefreshView();
+        else
+            MessageBox.Show(this, Locale.T("Không xóa được dòng này."), Program.AppName);
     }
 
     private void SelectDateRow(DateTime date, bool focus)
@@ -561,13 +737,6 @@ internal sealed class JournalWindow : Form
         entries.EndUpdate();
     }
 
-
-    private void AddDayRow(string start, bool rest, string duration, DailyStatus status)
-    {
-        string type = rest ? Locale.T("Nghỉ") : Locale.T("Tập trung");
-        string label = start.Length > 0 ? start + " · " + type : type;
-        AddRow(label, duration, DailyStatusText(status), new DayRow { Start = start, Rest = rest, Status = status });
-    }
 
     private static string DailyStatusText(DailyStatus status)
     {
@@ -757,7 +926,10 @@ internal sealed class JournalWindow : Form
     private sealed class DayRow
     {
         internal string Start;
-        internal bool Rest;
+        internal DateTime Date;
+        internal byte Kind;
+        internal long Session, Ticks;
+        internal bool Rest { get { return Kind == 2; } }
         internal DailyStatus Status;
     }
 
@@ -889,6 +1061,23 @@ internal sealed class JournalWindow : Form
                 Environment.Exit(77);
             if (!window.headline.Text.Contains("08:00"))
                 Environment.Exit(49);
+
+            window.selected = focusDate.AddDays(1);
+            window.ChangeMode(0);
+            window.typeFilter.SelectedIndex = 1;
+            window.durationSort = -1;
+            window.RenderDayRows();
+            if (window.dayEntries.Items.Count != 2 ||
+                window.dayEntries.Items[0].SubItems[1].Text != "05:00" ||
+                window.dayEntries.Items[1].SubItems[1].Text != "04:00")
+                Environment.Exit(87);
+            window.typeFilter.SelectedIndex = 2;
+            window.statusFilter.SelectedIndex = (int)DailyStatus.EndedEarly + 1;
+            if (window.dayEntries.Items.Count != 1 ||
+                window.dayEntries.Items[0].SubItems[1].Text != "02:00" ||
+                SessionDuration(TimeSpan.FromSeconds(37).Ticks) != "00:37" ||
+                SessionDuration(TimeSpan.FromMinutes(90).Ticks) != "90:00")
+                Environment.Exit(88);
         }
     }
 
@@ -935,6 +1124,40 @@ internal sealed class JournalWindow : Form
             "{0:00}:{1:00}", minutes / 60, minutes % 60);
     }
 
+    internal static string SummaryUnit(long ticks)
+    {
+        return Locale.T("Giờ") + " · " +
+            (Math.Max(0, ticks) / TimeSpan.TicksPerMinute).ToString("N0",
+                Locale.English ? System.Globalization.CultureInfo.GetCultureInfo("en-US") :
+                System.Globalization.CultureInfo.GetCultureInfo("vi-VN")) + Locale.T(" phút");
+    }
+
+    private void ShowFocusUnit(long ticks)
+    {
+        headlineUnit.Text = SummaryUnit(ticks);
+        int spacing = Math.Max(8, ClientSize.Width / 52);
+        int x = headline.Left + headline.PreferredWidth + spacing;
+        int width = Math.Min(headlineUnit.PreferredWidth, headline.Width);
+        int height = Math.Min(headline.Height, headlineUnit.Font.Height + 4);
+        int y = headline.Top + (headline.Height - height) / 2;
+        // Keep the month summary in one column beside the heatmap.
+        if (viewMode == 2 || x + width > headline.Right)
+        {
+            x = headline.Left;
+            y = headline.Bottom - Math.Max(3, headline.Height / 8);
+        }
+        headlineUnit.SetBounds(x, y, width, height);
+        headlineUnit.BringToFront();
+        headlineUnit.Show();
+    }
+
+    private static string SessionDuration(long ticks)
+    {
+        long seconds = Math.Max(0, ticks) / TimeSpan.TicksPerSecond;
+        return String.Format(System.Globalization.CultureInfo.InvariantCulture,
+            "{0:00}:{1:00}", seconds / 60, seconds % 60);
+    }
+
     protected override void OnPaintBackground(PaintEventArgs e)
     {
         base.OnPaintBackground(e);
@@ -951,6 +1174,8 @@ internal sealed class JournalWindow : Form
             DrawPanel(e.Graphics, viewMode == 0 ? Rectangle.Union(chart.Bounds, mascot.Bounds) : chart.Bounds);
         if (viewMode == 1)
             DrawPanel(e.Graphics, ranking.Bounds);
+        else if (viewMode == 0)
+            DrawPanel(e.Graphics, Rectangle.Union(dayTools.Bounds, dayEntries.Bounds));
         else
             DrawPanel(e.Graphics, entries.Bounds);
     }
@@ -982,13 +1207,6 @@ internal sealed class JournalWindow : Form
         internal int FocusCount, RestCount, TargetDays, Reached, Exceeded;
     }
 
-    private sealed class Detail
-    {
-        internal DateTime Start;
-        internal bool IsRest;
-        internal long Ticks;
-        internal int Outcome;
-    }
 }
 
 internal sealed class BatteryChart : Control
@@ -1590,8 +1808,10 @@ internal sealed class YearActivityChart : Control
             int labelY = topInset + plot.Top / 2;
             graphics.FillRectangle(focusBrush, inset, labelY + 4, keySize, keySize);
             graphics.FillRectangle(restBrush, second, labelY + 4, keySize, keySize);
-            TextRenderer.DrawText(graphics, Locale.T("Tập trung"), Font, new Rectangle(inset + keySize + 6, labelY, half - keySize - 6, keySize + 9), muted, flags);
-            TextRenderer.DrawText(graphics, Locale.T("Nghỉ"), Font, new Rectangle(second + keySize + 6, labelY, half - keySize - 6, keySize + 9), muted, flags);
+            TextRenderer.DrawText(graphics, Locale.T("Tập trung") + " · " + JournalWindow.SummaryUnit(focusTotal),
+                Font, new Rectangle(inset + keySize + 6, labelY, half - keySize - 6, keySize + 9), muted, flags);
+            TextRenderer.DrawText(graphics, Locale.T("Nghỉ"),
+                Font, new Rectangle(second + keySize + 6, labelY, half - keySize - 6, keySize + 9), muted, flags);
 
             graphics.DrawLine(baseline, plot.Left, plot.Top, plot.Right, plot.Top);
             graphics.DrawLine(baseline, plot.Left, plot.Top + plot.Height / 2, plot.Right, plot.Top + plot.Height / 2);

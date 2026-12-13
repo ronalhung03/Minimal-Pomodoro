@@ -9,6 +9,7 @@ internal sealed class GoalTimeInput : UserControl
     internal const int MaxMinutes = 1080;
     private const int DefaultStepMinutes = 30;
     private readonly int minValue, maxValue, stepMinutes, fallbackMinutes;
+    private readonly bool minutesOnly;
     private readonly StudioTheme skin = new StudioTheme();
     private readonly Font digits = new Font("Segoe UI Semibold", 14);
     private readonly TextBox hours = Field(Locale.T("Giờ"));
@@ -18,12 +19,13 @@ internal sealed class GoalTimeInput : UserControl
 
     internal GoalTimeInput() : this(0, MaxMinutes, DefaultStepMinutes, DefaultMinutes) { }
 
-    internal GoalTimeInput(int minValue, int maxValue, int stepMinutes, int fallbackMinutes)
+    internal GoalTimeInput(int minValue, int maxValue, int stepMinutes, int fallbackMinutes, bool minutesOnly = false)
     {
         this.minValue = minValue;
         this.maxValue = maxValue;
         this.stepMinutes = stepMinutes;
         this.fallbackMinutes = fallbackMinutes;
+        this.minutesOnly = minutesOnly;
         var separator = new Label
         {
             TabStop = false, AccessibleName = ":",
@@ -36,6 +38,7 @@ internal sealed class GoalTimeInput : UserControl
         var down = StepButton("−", Locale.T("Giảm ") + stepMinutes + Locale.T(" phút"), -1);
         var up = StepButton("+", Locale.T("Tăng ") + stepMinutes + Locale.T(" phút"), 1);
         Controls.AddRange(new Control[] { down, hours, separator, minutes, up });
+        hours.Visible = separator.Visible = !minutesOnly;
         Action arrange = delegate
         {
             int height = ClientSize.Height;
@@ -50,7 +53,13 @@ internal sealed class GoalTimeInput : UserControl
             down.SetBounds(padding, padding, button, button);
             hours.SetBounds(left, y, field, textHeight);
             separator.SetBounds(left + field, y, colon, textHeight);
-            minutes.SetBounds(left + field + colon, y, field, textHeight);
+            if (minutesOnly)
+            {
+                int centerWidth = Math.Max(1, available - padding * 2);
+                minutes.SetBounds((ClientSize.Width - centerWidth) / 2, y, centerWidth, textHeight);
+            }
+            else
+                minutes.SetBounds(left + field + colon, y, field, textHeight);
             up.SetBounds(ClientSize.Width - padding - button, padding, button, button);
         };
         Resize += delegate { arrange(); };
@@ -155,19 +164,28 @@ internal sealed class GoalTimeInput : UserControl
 
     internal void SetMinutes(int value)
     {
+        if (minutesOnly)
+        {
+            minutes.Text = value.ToString(CultureInfo.InvariantCulture);
+            return;
+        }
         hours.Text = (value / 60).ToString("00", CultureInfo.InvariantCulture);
         minutes.Text = (value % 60).ToString("00", CultureInfo.InvariantCulture);
     }
 
     internal void SelectEntry()
     {
-        hours.Focus();
-        hours.SelectAll();
+        TextBox entry = minutesOnly ? minutes : hours;
+        entry.Focus();
+        entry.SelectAll();
     }
 
     internal bool TryGetMinutes(out int total)
     {
-        return TryParse(hours.Text, minutes.Text, out total) && total >= minValue && total <= maxValue;
+        bool valid = minutesOnly
+            ? int.TryParse(minutes.Text, NumberStyles.None, CultureInfo.InvariantCulture, out total)
+            : TryParse(hours.Text, minutes.Text, out total);
+        return valid && total >= minValue && total <= maxValue;
     }
 
     private static bool TryParse(string hour, string minute, out int total)

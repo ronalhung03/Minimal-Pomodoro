@@ -84,11 +84,11 @@ internal sealed class PomodoroPanel : Form
             StudioTheme.PrimaryText, delegate { startOrPause(); });
         AddButton(Locale.T("Đặt lại"), 174, ActionRow, 92, 34, surface, foreground, resetClock);
 
-        AddLabel(Locale.T("Thời lượng"), 14, DurationRow, 101, 30, small, muted, false);
-        duration = new GoalTimeInput(1, 99, 1, 25)
+        AddLabel(Locale.T("Thời lượng (phút)"), 14, DurationRow, 101, 30, small, muted, false);
+        duration = new GoalTimeInput(1, 99, 1, 25, minutesOnly: true)
         {
             Bounds = new Rectangle(120, DurationRow, 146, 31),
-            AccessibleName = Locale.T("Thời lượng")
+            AccessibleName = Locale.T("Thời lượng tính bằng phút")
         };
         Controls.Add(duration);
         int[] presets = { 25, 30, 45, 60, 90 };
