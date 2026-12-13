@@ -12,8 +12,8 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Minimal Pomodoro")]
 [assembly: AssemblyProduct("Minimal Pomodoro")]
 [assembly: AssemblyDescription("A small Pomodoro timer for the Windows notification area")]
-[assembly: AssemblyVersion("2.0.21.0")]
-[assembly: AssemblyFileVersion("2.0.21.0")]
+[assembly: AssemblyVersion("2.0.24.0")]
+[assembly: AssemblyFileVersion("2.0.24.0")]
 
 internal static class Program
 {
@@ -356,7 +356,8 @@ internal sealed class TrayTimer : ApplicationContext
                 item.Checked = (ClockFace)item.Tag == face;
         };
         menu.Items.Add(faces);
-        menu.Items.Add(Locale.T("Ghim đồng hồ vào thanh tác vụ…"), null, delegate { OpenTaskbarSettings(); });
+        menu.Items.Add(Locale.T("Cách hiện đồng hồ trên thanh tác vụ…"), null,
+            delegate { menu.BeginInvoke(new Action(ShowTrayVisibilityHelp)); });
         startWithWindows.Text = Locale.T("Khởi động cùng Windows");
         menu.Items.Add(startWithWindows);
         var soundMenu = new ToolStripMenuItem(Locale.T("Thử âm báo"));
@@ -425,8 +426,15 @@ internal sealed class TrayTimer : ApplicationContext
             MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
-    private static void OpenTaskbarSettings()
+    private static void ShowTrayVisibilityHelp()
     {
+        string help = Locale.T("Mở mũi tên ^ cạnh đồng hồ Windows rồi kéo icon số đếm của Minimal Pomodoro ra ngoài, cạnh Wi-Fi và pin.");
+        string settings = Locale.T("Bạn muốn mở Cài đặt thanh tác vụ để bật biểu tượng trong phần khay hệ thống?");
+        if (MessageBox.Show(help + Environment.NewLine + Environment.NewLine + settings,
+            Program.AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Information,
+            MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            return;
+
         try
         {
             using (Process.Start(new ProcessStartInfo("ms-settings:taskbar") { UseShellExecute = true })) { }
@@ -963,7 +971,13 @@ internal sealed class TrayTimer : ApplicationContext
 
     private void StartFocus()
     {
+        if (!clock.Waiting && !clock.IsRest)
+            return;
+
         TimeSpan now = uptime.Elapsed;
+        // A break that already expired should be logged as complete.
+        if (clock.Advance(now))
+            SaveSession(now);
         clock.Reset();
         clock.Toggle(now);
         SaveSession(now);

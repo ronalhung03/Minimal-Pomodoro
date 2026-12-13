@@ -31,6 +31,7 @@ internal sealed class PomodoroPanel : Form
     private readonly Control[] restControls;
     private readonly Control[] nextControls;
     private readonly Button defaultBreak;
+    private readonly Button skipBreak;
     private readonly Button restToggle;
     private readonly Button nextFocus;
     private readonly NumericUpDown customBreak;
@@ -110,7 +111,9 @@ internal sealed class PomodoroPanel : Form
 
         var mint = StudioTheme.Mint;
         var mintText = StudioTheme.MintText;
-        defaultBreak = AddButton(Locale.T("Nghỉ 5 phút"), 14, ActionRow, 252, 34, mint, mintText, delegate { startBreak(5); });
+        defaultBreak = AddButton(Locale.T("Nghỉ 5 phút"), 14, ActionRow, 122, 34, mint, mintText, delegate { startBreak(5); });
+        skipBreak = AddButton(Locale.T("Bỏ qua nghỉ"), 144, ActionRow, 122, 34,
+            StudioTheme.Primary, StudioTheme.PrimaryText, startFocus);
         AddButton(Locale.T("10 phút"), 14, 228, 78, 26, surface, foreground, delegate { startBreak(10); });
         AddButton(Locale.T("15 phút"), 100, 228, 78, 26, surface, foreground, delegate { startBreak(15); });
         AddButton(Locale.T("Tùy chỉnh"), 186, 228, 80, 26, surface, foreground, delegate
@@ -134,7 +137,9 @@ internal sealed class PomodoroPanel : Form
 
         restToggle = AddButton(Locale.T("Tạm dừng"), 14, ActionRow, 118, 34, mint, mintText, toggleClock);
         AddButton(Locale.T("Kết thúc nghỉ"), 140, ActionRow, 126, 34, surface, foreground, endBreak);
-        AddLabel(Locale.T("Có thể đóng bảng. Giờ nghỉ vẫn chạy."), 14, 229, 252, 28, small, muted, true);
+        AddButton(Locale.T("Bắt đầu tập trung"), 14, 229, 252, 34,
+            StudioTheme.Primary, StudioTheme.PrimaryText, startFocus);
+        AddLabel(Locale.T("Có thể đóng bảng. Giờ nghỉ vẫn chạy."), 14, 269, 252, 28, small, muted, true);
         restControls = FinishGroup(ref groupStart);
 
         nextFocus = AddButton(Locale.T("Bắt đầu tập trung"), 14, ActionRow, 252, 34,
@@ -457,7 +462,11 @@ internal sealed class PomodoroPanel : Form
                 Environment.Exit(23);
 
             view.UpdateClock("00:00", TomatoMood.Done, 25);
-            if (view.AcceptButton != view.defaultBreak)
+            if (view.AcceptButton != view.defaultBreak ||
+                Array.IndexOf(view.chooseControls, view.skipBreak) < 0 ||
+                view.skipBreak.Top != view.defaultBreak.Top ||
+                view.skipBreak.Left <= view.defaultBreak.Right ||
+                view.skipBreak.Right > view.ClientSize.Width)
                 Environment.Exit(15);
             view.customBreak.Value = 17;
             view.CommitBreak();
