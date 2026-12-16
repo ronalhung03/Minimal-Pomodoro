@@ -5,6 +5,8 @@ using System.IO;
 internal sealed class ActivityJournal
 {
     private const byte DeleteDayRowKind = 6;
+    // Timer sessions have their own sequential counter, including the running session.
+    private long lastManualSession = 1L << 60;
     private readonly string path;
     private readonly TimeZoneInfo zone;
     private readonly SortedList<DateTime, int> goals = new SortedList<DateTime, int>();
@@ -240,22 +242,79 @@ internal sealed class ActivityJournal
 
     internal bool DeleteDayRow(DateTime date, byte kind, long id)
     {
-        DayActivity day;
         if (kind < 1 || kind > 3 || !CanDeleteDayRow(kind == 3, id) ||
-            !days.TryGetValue(date.Date, out day) ||
-            !day.Entries.Exists(entry => entry.Kind == kind && entry.Session == id))
+            !HasDayRow(date, kind, id))
             return false;
 
-        var deletion = new Entry { Kind = DeleteDayRowKind, Date = date.Date,
+        return SaveDayChanges(RemoveEntry(date, kind, id));
+    }
+
+    internal bool TryGetSessionStart(DateTime date, TimeSpan start, TimeSpan duration,
+        DateTime utcNow, out DateTime utcStart)
+    {
+        utcStart = default(DateTime);
+        if (date.Year < 2000 || date.Year > 9998 || start < TimeSpan.Zero ||
+            start >= TimeSpan.FromDays(1) || duration <= TimeSpan.Zero || duration > TimeSpan.FromDays(1))
+            return false;
+
+        DateTime wallTime = DateTime.SpecifyKind(date.Date + start, DateTimeKind.Unspecified);
+        if (zone.IsInvalidTime(wallTime))
+            return false;
+        utcStart = TimeZoneInfo.ConvertTimeToUtc(wallTime, zone);
+        DateTime end = utcStart + duration;
+        return end <= utcNow && Local(end.AddTicks(-1)).Date == date.Date;
+    }
+
+    internal bool SaveDaySession(DateTime date, byte kind, long? existingId,
+        DateTime utcStart, TimeSpan duration, DateTime utcNow)
+    {
+        if (kind != 1 && kind != 2)
+            return false;
+        DateTime checkedStart;
+        if (!TryGetSessionStart(date, Local(utcStart).TimeOfDay, duration, utcNow, out checkedStart) ||
+            checkedStart != utcStart)
+            return false;
+
+        var entry = new Entry { Kind = kind, Date = date.Date, Start = utcStart,
+            Ticks = duration.Ticks, Session = lastManualSession + 1, Value = 1 };
+        if (!existingId.HasValue)
+            return SaveDayChanges(entry);
+
+        long id = existingId.Value;
+        if (!CanDeleteDayRow(false, id) || !HasDayRow(date, kind, id))
+            return false;
+
+        entry.Session = id;
+        entry.Value = days[date.Date].Entries.FindLast(item =>
+            item.Kind == kind && item.Session == id && item.Value > 0).Value;
+        return SaveDayChanges(RemoveEntry(date, kind, id), entry);
+    }
+
+    private bool HasDayRow(DateTime date, byte kind, long id)
+    {
+        DayActivity day;
+        return days.TryGetValue(date.Date, out day) &&
+            day.Entries.Exists(entry => entry.Kind == kind && entry.Session == id);
+    }
+
+    private static Entry RemoveEntry(DateTime date, byte kind, long id)
+    {
+        return new Entry { Kind = DeleteDayRowKind, Date = date.Date,
             Start = date.Date, Session = id, Value = kind };
-        // Commit the marker before updating the displayed totals.
-        pending.Add(deletion);
+    }
+
+    private bool SaveDayChanges(params Entry[] changes)
+    {
+        // Persist the whole edit in one journal block before changing in-memory totals.
+        int start = pending.Count;
+        pending.AddRange(changes);
         if (!Save())
         {
-            pending.RemoveAt(pending.Count - 1);
+            pending.RemoveRange(start, changes.Length);
             return false;
         }
-        Add(deletion, false);
+        foreach (var entry in changes)
+            Add(entry, false);
         return true;
     }
 
@@ -324,6 +383,7 @@ internal sealed class ActivityJournal
 
     private void Add(Entry entry, bool write)
     {
+        lastManualSession = Math.Max(lastManualSession, entry.Session);
         Revision++;
         if (entry.Kind == 4)
         {
@@ -549,6 +609,24 @@ internal sealed class ActivityJournal
                 afterDelete.FocusTicks != minute.Ticks * 5 || afterDelete.FocusCount != 1 ||
                 afterDelete.RestTicks != minute.Ticks * 2 || afterDelete.RestCount != 1)
                 Environment.Exit(86);
+
+            DateTime manualStart = DateTime.SpecifyKind(tomorrow.Date.AddHours(9), DateTimeKind.Utc);
+            if (!log.SaveDaySession(tomorrow, 1, null, manualStart, TimeSpan.FromMinutes(25), transition))
+                Environment.Exit(90);
+            long manualId = log.lastManualSession;
+            var corrected = TimeSpan.FromMinutes(45) + TimeSpan.FromSeconds(30);
+            if (!log.SaveDaySession(tomorrow, 1, manualId, manualStart.AddHours(1), corrected, transition) ||
+                log.SaveDaySession(tomorrow, 1, null, transition.AddMinutes(-1), minute + minute, transition) ||
+                log.SaveDaySession(tomorrow, 1, null, transition.AddMinutes(-1), minute, transition.AddSeconds(-1)))
+                Environment.Exit(91);
+
+            log = new ActivityJournal(path, TimeZoneInfo.Utc);
+            log.Restore(new Countdown(5), zero, transition);
+            var edited = log.GetDay(tomorrow, zero, true);
+            if (edited.FocusTicks != corrected.Ticks + 5 * minute.Ticks || edited.FocusCount != 2 ||
+                edited.Entries.Find(item => item.Session == manualId).Start != manualStart.AddHours(1) ||
+                log.RankDays(utc, transition, zero)[0].Ticks != edited.FocusTicks)
+                Environment.Exit(92);
         }
         finally
         {

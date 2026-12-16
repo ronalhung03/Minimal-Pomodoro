@@ -24,6 +24,7 @@ internal sealed class JournalWindow : Form
     private readonly Panel dayTools = new Panel();
     private readonly ComboBox typeFilter = new ComboBox(), statusFilter = new ComboBox();
     private readonly StudioButton deleteRow = new StudioButton();
+    private readonly StudioButton addSession = new StudioButton(), editSession = new StudioButton();
     private readonly List<DayRow> dayRows = new List<DayRow>();
     private int durationSort;
     private readonly ImageList dayRowHeight = new ImageList();
@@ -218,6 +219,22 @@ internal sealed class JournalWindow : Form
             DailyStatusText(DailyStatus.Complete), DailyStatusText(DailyStatus.EndedEarly),
             DailyStatusText(DailyStatus.Logged), DailyStatusText(DailyStatus.Imported));
 
+        addSession.Text = Locale.T("Thêm phiên");
+        addSession.BackColor = StudioTheme.Primary;
+        addSession.ForeColor = StudioTheme.PrimaryText;
+        addSession.Click += delegate { OpenSessionEditor(null); };
+        editSession.Text = Locale.T("Sửa");
+        editSession.AccessibleName = Locale.T("Sửa phiên đã chọn");
+        editSession.BackColor = surface;
+        editSession.ForeColor = ink;
+        editSession.Enabled = false;
+        editSession.Click += delegate
+        {
+            DayRow row = SelectedDayRow();
+            if (CanEditSession(row))
+                OpenSessionEditor(row);
+        };
+        dayTools.Controls.AddRange(new Control[] { addSession, editSession });
         deleteRow.Text = Locale.T("Xóa");
         deleteRow.AccessibleName = Locale.T("Xóa dòng đã chọn");
         deleteRow.BackColor = theme.FocusWash;
@@ -225,7 +242,7 @@ internal sealed class JournalWindow : Form
         deleteRow.Enabled = false;
         deleteRow.Click += delegate { ConfirmDeleteDayRow(); };
         dayTools.Controls.Add(deleteRow);
-        dayEntries.SelectedIndexChanged += delegate { UpdateDeleteButton(); };
+        dayEntries.SelectedIndexChanged += delegate { UpdateDayActions(); };
         dayEntries.ColumnClick += delegate(object sender, ColumnClickEventArgs e)
         {
             if (e.Column != 1)
@@ -418,11 +435,14 @@ internal sealed class JournalWindow : Form
         int gap = Math.Max(6, height * 8 / 472);
         int toolHeight = Math.Max(typeFilter.PreferredHeight, statusFilter.PreferredHeight);
         dayTools.SetBounds(dayEntries.Left, dayChart.Bottom + 16, dayEntries.Width, toolHeight);
-        int filterWidth = dayTools.Width * 30 / 100;
+        int filterWidth = dayTools.Width * 23 / 100;
         typeFilter.SetBounds(gap, 0, filterWidth, toolHeight);
         statusFilter.SetBounds(gap * 2 + filterWidth, 0, filterWidth, toolHeight);
-        int deleteWidth = dayTools.Width * 15 / 100;
+        int deleteWidth = dayTools.Width * 12 / 100;
         deleteRow.SetBounds(dayTools.Width - gap - deleteWidth, 0, deleteWidth, toolHeight);
+        editSession.SetBounds(deleteRow.Left - gap - deleteWidth, 0, deleteWidth, toolHeight);
+        int addWidth = dayTools.Width * 20 / 100;
+        addSession.SetBounds(editSession.Left - gap - addWidth, 0, addWidth, toolHeight);
         dayEntries.Top = dayTools.Bottom + gap / 2;
         dayEntries.Height = height - dayEntries.Top - 20;
         int contentWidth = Math.Max(1, dayEntries.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 2);
@@ -565,6 +585,11 @@ internal sealed class JournalWindow : Form
             if (entry.Value > 0)
                 row.Status = entry.Value == 1 ? DailyStatus.Complete : DailyStatus.EndedEarly;
         }
+        dayRows.Sort((left, right) =>
+        {
+            int order = String.CompareOrdinal(left.Start, right.Start);
+            return order != 0 ? order : left.Session.CompareTo(right.Session);
+        });
         RenderDayRows();
     }
 
@@ -621,13 +646,123 @@ internal sealed class JournalWindow : Form
                 dayEntries.TopItem = dayEntries.Items[top];
         }
         finally { dayEntries.EndUpdate(); }
-        UpdateDeleteButton();
+        UpdateDayActions();
     }
 
-    private void UpdateDeleteButton()
+    private void UpdateDayActions()
     {
         DayRow row = SelectedDayRow();
         deleteRow.Enabled = row != null && journal.CanDeleteDayRow(row.Kind == 3, row.Session);
+        editSession.Enabled = CanEditSession(row);
+        addSession.Enabled = selected.Date <= Today;
+    }
+
+    private bool CanEditSession(DayRow row)
+    {
+        return row != null && row.Kind != 3 && journal.CanDeleteDayRow(false, row.Session);
+    }
+
+    private void OpenSessionEditor(DayRow row)
+    {
+        DateTime date = row == null ? selected.Date : row.Date;
+        DateTime localNow = journal.Local(DateTime.UtcNow);
+        DateTime suggested = date == localNow.Date
+            ? (localNow.AddMinutes(-25) < date ? date : localNow.AddMinutes(-25))
+            : date.AddHours(9);
+        using (var dialog = new Form
+        {
+            Text = Locale.T(row == null ? "Thêm phiên" : "Sửa phiên"),
+            StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
+            ClientSize = new Size(352, 224), AutoScaleMode = AutoScaleMode.Dpi,
+            AutoScaleDimensions = new SizeF(96, 96), BackColor = theme.Card, ForeColor = ink,
+            Font = chartType, MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false
+        })
+        {
+            var type = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Enabled = row == null };
+            type.Items.AddRange(new[] { Locale.T("Tập trung"), Locale.T("Nghỉ") });
+            type.SelectedIndex = row != null && row.Rest ? 1 : 0;
+            type.SetBounds(190, 42, 142, 28);
+            var start = new TextBox { Text = row == null ? suggested.ToString("HH:mm") : row.Start,
+                MaxLength = 5, AccessibleName = Locale.T("Bắt đầu (HH:mm)") };
+            var length = new TextBox { Text = row == null ? "25:00" : SessionDuration(row.Ticks),
+                MaxLength = 7, AccessibleName = Locale.T("Thời lượng (phút:giây)") };
+            start.SetBounds(190, 76, 142, 28);
+            length.SetBounds(190, 110, 142, 28);
+            var error = EditorLabel("", 18, 147, 314, 32);
+            error.ForeColor = muted;
+            var cancel = new StudioButton { Text = Locale.T("Hủy"), DialogResult = DialogResult.Cancel,
+                BackColor = surface, ForeColor = ink };
+            var save = new StudioButton { Text = Locale.T("Lưu"),
+                BackColor = StudioTheme.Primary, ForeColor = StudioTheme.PrimaryText };
+            cancel.SetBounds(144, 183, 88, 30);
+            save.SetBounds(242, 183, 90, 30);
+            dialog.Controls.AddRange(new Control[]
+            {
+                EditorLabel(date.ToString("dd/MM/yyyy"), 18, 10, 314, 26),
+                EditorLabel(Locale.T("Loại phiên"), 18, 42, 160, 28), type,
+                EditorLabel(start.AccessibleName, 18, 76, 160, 28), start,
+                EditorLabel(length.AccessibleName, 18, 110, 166, 28), length,
+                error, cancel, save
+            });
+            dialog.AcceptButton = save;
+            dialog.CancelButton = cancel;
+            dialog.ActiveControl = start;
+            save.Click += delegate
+            {
+                DateTime time, utcStart;
+                TimeSpan duration;
+                DateTime now = DateTime.UtcNow;
+                if (!DateTime.TryParseExact(start.Text.Trim(), "HH:mm",
+                    System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out time))
+                {
+                    error.Text = Locale.T("Nhập giờ bắt đầu dạng HH:mm.");
+                    start.Focus();
+                    return;
+                }
+                if (!TryParseSessionDuration(length.Text.Trim(), out duration))
+                {
+                    error.Text = Locale.T("Nhập thời lượng dạng phút:giây, ví dụ 45:30.");
+                    length.Focus();
+                    return;
+                }
+                if (!journal.TryGetSessionStart(date, time.TimeOfDay, duration, now, out utcStart))
+                {
+                    error.Text = Locale.T("Phiên phải nằm trong ngày này và đã kết thúc.");
+                    return;
+                }
+                if (!journal.SaveDaySession(date, (byte)(type.SelectedIndex + 1), row == null ? (long?)null : row.Session,
+                    utcStart, duration, now))
+                {
+                    error.Text = Locale.T("Không lưu được phiên. Thử lại nhé.");
+                    return;
+                }
+                dialog.DialogResult = DialogResult.OK;
+            };
+            if (dialog.ShowDialog(this) == DialogResult.OK)
+                RefreshView();
+        }
+    }
+
+    private static Label EditorLabel(string text, int x, int y, int width, int height)
+    {
+        var label = new Label { Text = text, TextAlign = ContentAlignment.MiddleLeft };
+        label.SetBounds(x, y, width, height);
+        return label;
+    }
+
+    private static bool TryParseSessionDuration(string text, out TimeSpan duration)
+    {
+        duration = TimeSpan.Zero;
+        var parts = text.Split(':');
+        int minutes, seconds;
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        const System.Globalization.NumberStyles digits = System.Globalization.NumberStyles.None;
+        if (parts.Length != 2 || parts[1].Length != 2 ||
+            !int.TryParse(parts[0], digits, culture, out minutes) || minutes > 1440 ||
+            !int.TryParse(parts[1], digits, culture, out seconds) || seconds > 59)
+            return false;
+        duration = TimeSpan.FromSeconds(minutes * 60 + seconds);
+        return duration > TimeSpan.Zero && duration <= TimeSpan.FromDays(1);
     }
 
     private void ConfirmDeleteDayRow()
