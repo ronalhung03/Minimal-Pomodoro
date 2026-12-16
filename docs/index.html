@@ -34,7 +34,7 @@
           <div class="feature-list" role="group" aria-label="App features">
             <button class="feature-tab" type="button" aria-pressed="true" data-feature="0"><strong>01 · Timer in the tray</strong><span>Check the countdown without changing windows.</span></button>
             <button class="feature-tab" type="button" aria-pressed="false" data-feature="1"><strong>02 · Your focus length</strong><span>Choose a preset or set the time that suits you.</span></button>
-            <button class="feature-tab" type="button" aria-pressed="false" data-feature="2"><strong>03 · Daily progress</strong><span>See time focused, goal progress, and sessions.</span></button>
+            <button class="feature-tab" type="button" aria-pressed="false" data-feature="2"><strong>03 · Day journal</strong><span>Review your progress and add or edit sessions.</span></button>
             <button class="feature-tab" type="button" aria-pressed="false" data-feature="3"><strong>04 · Monthly heatmap</strong><span>Spot active days and days you missed your goal.</span></button>
             <button class="feature-tab" type="button" aria-pressed="false" data-feature="4"><strong>05 · Year in review</strong><span>Compare focus and break time across the year.</span></button>
             <span class="feature-counter" id="feature-count">01 / 05</span>
@@ -49,7 +49,16 @@
     <section class="section" id="how" style="background:#fffafd;border-block:1px solid var(--line)">
       <div class="wrap"><div class="section-head"><span class="kicker">NO PRODUCTIVITY SYSTEM TO LEARN</span><h2>Open. Choose. Focus.</h2><p>Get from “I should start” to your first focus session in a few clicks.</p></div>
         <div class="steps"><article class="step"><span class="step-number">01</span><h3>Open the app</h3><p>Download the ZIP, extract it, and open Minimal-Pomodoro.exe. No administrator access needed.</p></article><article class="step"><span class="step-number">02</span><h3>Pick a duration</h3><p>Start with 25, 30, 45, 60, or 90 minutes—or enter a custom focus length.</p></article><article class="step"><span class="step-number">03</span><h3>Focus, then reset</h3><p>When focus ends, choose a 5, 10, or 15-minute break, or enter your own. Resume whenever you are ready.</p></article></div>
-        <div class="journal-note"><div><span class="kicker">A JOURNAL THAT RUNS ITSELF</span><h3>Progress you can understand at a glance.</h3><p>See your focus and rest by day, week, month, or year. Set a daily goal, review completed sessions, rank your five highest-focus days each week, and spot monthly patterns in the heatmap.</p><a class="text-link" href="#features">Explore the journal views ↓</a></div><img src="assets/day.png" alt="Daily journal showing goal progress, focus time, and completed sessions"></div>
+        <div class="journal-note">
+          <div>
+            <h3>Add or edit a session</h3>
+            <p>In v2.0.27, open <strong>Journal</strong> from the tray menu, select <strong>Day</strong>, and choose the date.</p>
+            <p>To log a missed session, select <strong>Add session</strong>, choose <strong>Focus</strong> or <strong>Break</strong>, and enter its start time and duration.</p>
+            <p>To correct a session, select its row, choose <strong>Edit</strong>, and change its start time or duration. Select <strong>Save</strong> to update your totals.</p>
+            <p>Use <code>HH:mm</code> for the start time. A duration of <code>45:30</code> means 45 minutes and 30 seconds.</p>
+          </div>
+          <img src="assets/day-v2.0.27.png" alt="Day journal in v2.0.27 with Add session and Edit above the session list">
+        </div>
       </div>
     </section>
     <section class="section" id="privacy"><div class="wrap privacy"><div><span class="kicker">PRIVATE BY DEFAULT</span><h2>Your study history stays yours.</h2><p>No account, ads, analytics, or cloud sync. Your settings and journal are stored locally on your PC in %LOCALAPPDATA%\PixelPomodoro. Free to use and open source under the MIT License.</p></div><div class="privacy-icon"><img src="assets/tomato.svg" alt=""></div></div></section>
@@ -62,7 +71,7 @@
       var features=[
         {image:'assets/timer.png',alt:'English timer window showing the countdown, pause control, and preset durations',title:'A timer that stays in sight',description:'A live countdown in the Windows notification area, so checking the time does not interrupt your flow.'},
         {image:'assets/goal.png',alt:'Set a daily focus goal with a clear hours and minutes control',title:'A daily goal that feels simple',description:'Set your study target in 30-minute steps, choose a preset, and adjust it as your day changes.'},
-        {image:'assets/day.png',alt:'Daily journal with focus progress, a goal bar, and session history',title:'Know how today is going',description:'See focused time against your goal, the sessions you completed, and how your breaks fit in.'},
+        {image:'assets/day-v2.0.27.png',alt:'Day journal with goal progress and Add session and Edit controls',title:'Keep your Day journal accurate',description:'Add a missed Focus or Break session, or edit a recorded session to correct its time.'},
         {image:'assets/month.png',alt:'Monthly heatmap with a cell for each day and goal status colors',title:'Spot patterns across the month',description:'A calendar heatmap makes active days, goal days, and missed days easy to recognize.'},
         {image:'assets/year.png',alt:'Year journal comparing focus and break time across twelve months',title:'See the year in one view',description:'Compare focus and break time across the months, then open a month for its daily detail.'}
       ];

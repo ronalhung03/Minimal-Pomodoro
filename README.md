@@ -27,6 +27,17 @@ The app runs in the Windows notification area. If you do not see the timer, open
 - **Pause:** the timer turns yellow. Resume when you are ready.
 - **Journal:** review focus and break time by day, week, month, and year. See sessions, a monthly heatmap, the five days with the most focus time each week, and a yearly comparison.
 
+## Add or edit sessions in Day
+
+Open **Journal** from the tray menu, select **Day**, and choose the date. These controls are available in [v2.0.27](https://github.com/ronalhung03/Minimal-Pomodoro/releases/tag/v2.0.27).
+
+1. **Add a session.** Select **Add session**, choose **Focus** or **Break**, enter the start time and duration, and select **Save**.
+2. **Edit a session.** Select a recorded row, choose **Edit**, correct the start time or duration, and select **Save**.
+
+Enter the start time as `HH:mm` and the duration as minutes and seconds, such as `45:30`. Saved changes update your journal totals.
+
+![Day journal in v2.0.27 with Add session and Edit controls](docs/assets/day-v2.0.27.png)
+
 ## Designed to stay out of your way
 
 No account, ads, subscription, or cloud sync. Your settings and journal stay on your computer in `%LOCALAPPDATA%\PixelPomodoro`. The app is free and open source under the [MIT License](LICENSE). The app interface supports **English and Vietnamese**.
