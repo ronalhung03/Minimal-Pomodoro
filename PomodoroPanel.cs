@@ -27,12 +27,15 @@ internal sealed class PomodoroPanel : Form
     private readonly Action startOrPause;
     private readonly Action<int> startBreak;
     private readonly Control[] focusControls;
+    private readonly Control[] interruptionControls;
     private readonly Control[] chooseControls;
     private readonly Control[] restControls;
     private readonly Control[] nextControls;
     private readonly Button defaultBreak;
     private readonly Button skipBreak;
     private readonly Button restToggle;
+    private readonly Button takeBreak, returnToFocus, startInterruption;
+    private readonly GoalTimeInput interruptionMinutes;
     private readonly Button nextFocus;
     private readonly NumericUpDown customBreak;
     private readonly Label breakError;
@@ -42,6 +45,7 @@ internal sealed class PomodoroPanel : Form
     private bool updatingDuration;
     private readonly Timer durationDelay = new Timer { Interval = 300 };
     private TomatoMood mood;
+    private bool choosingInterruption, hasInterruptedFocus;
 
     internal PomodoroPanel(Action toggleClock, Action resetClock, Func<int, bool> saveMinutes,
         Action<int> startBreak, Action endBreak, Action startFocus)
@@ -95,7 +99,17 @@ internal sealed class PomodoroPanel : Form
         int[] presets = { 25, 30, 45, 60, 90 };
         for (int i = 0; i < presets.Length; i++)
             AddPreset(presets[i], 14 + 51 * i);
-        feedback = AddLabel("", 14, 299, 252, 22, small, muted, false);
+        takeBreak = AddButton(Locale.T("Nghỉ giữa phiên"), 14, 298, 105, 26,
+            StudioTheme.Mint, StudioTheme.MintText, delegate
+            {
+                if (mood != TomatoMood.Focus && mood != TomatoMood.Paused)
+                    return;
+                choosingInterruption = true;
+                interruptionMinutes.SetMinutes(5);
+                UpdateLayout();
+                interruptionMinutes.SelectEntry();
+            });
+        feedback = AddLabel("", 128, 299, 138, 22, small, muted, false);
 
         durationDelay.Tick += delegate { CommitDuration(); };
         duration.Edited += delegate
@@ -111,6 +125,35 @@ internal sealed class PomodoroPanel : Form
 
         var mint = StudioTheme.Mint;
         var mintText = StudioTheme.MintText;
+        AddLabel(Locale.T("Giờ nghỉ (phút)"), 14, ActionRow, 110, 34, small, muted, false);
+        interruptionMinutes = new GoalTimeInput(1, 99, 1, 5, minutesOnly: true)
+        {
+            Bounds = new Rectangle(130, ActionRow, 136, 34),
+            AccessibleName = Locale.T("Số phút nghỉ tùy chỉnh")
+        };
+        Controls.Add(interruptionMinutes);
+        startInterruption = AddButton(Locale.T("Bắt đầu nghỉ"), 122, 228, 144, 34, mint, mintText,
+            delegate
+            {
+                int minutes;
+                if (!interruptionMinutes.TryGetMinutes(out minutes))
+                {
+                    interruptionMinutes.SelectEntry();
+                    return;
+                }
+                choosingInterruption = false;
+                startBreak(minutes);
+                UpdateLayout();
+            });
+        AddButton(Locale.T("Hủy"), 14, 228, 100, 34, surface, foreground, delegate
+        {
+            choosingInterruption = false;
+            UpdateLayout();
+        });
+        interruptionMinutes.Confirmed += delegate { startInterruption.PerformClick(); };
+        AddLabel(Locale.T("Phiên tập trung sẽ được giữ lại."), 14, 268, 252, 28, small, muted, true);
+        interruptionControls = FinishGroup(ref groupStart);
+
         defaultBreak = AddButton(Locale.T("Nghỉ 5 phút"), 14, ActionRow, 122, 34, mint, mintText, delegate { startBreak(5); });
         skipBreak = AddButton(Locale.T("Bỏ qua nghỉ"), 144, ActionRow, 122, 34,
             StudioTheme.Primary, StudioTheme.PrimaryText, startFocus);
@@ -137,7 +180,7 @@ internal sealed class PomodoroPanel : Form
 
         restToggle = AddButton(Locale.T("Tạm dừng"), 14, ActionRow, 118, 34, mint, mintText, toggleClock);
         AddButton(Locale.T("Kết thúc nghỉ"), 140, ActionRow, 126, 34, surface, foreground, endBreak);
-        AddButton(Locale.T("Bắt đầu tập trung"), 14, 229, 252, 34,
+        returnToFocus = AddButton(Locale.T("Bắt đầu tập trung"), 14, 229, 252, 34,
             StudioTheme.Primary, StudioTheme.PrimaryText, startFocus);
         AddLabel(Locale.T("Có thể đóng bảng. Giờ nghỉ vẫn chạy."), 14, 269, 252, 28, small, muted, true);
         restControls = FinishGroup(ref groupStart);
@@ -163,7 +206,8 @@ internal sealed class PomodoroPanel : Form
         PrimaryButton().Focus();
     }
 
-    internal void UpdateClock(string text, TomatoMood nextMood, int minutes, bool warning = false)
+    internal void UpdateClock(string text, TomatoMood nextMood, int minutes, bool warning = false,
+        bool interruptedFocus = false)
     {
         bool dark = background.GetBrightness() < 0.5f;
         bool paused = nextMood == TomatoMood.Paused || nextMood == TomatoMood.RestPaused;
@@ -183,10 +227,11 @@ internal sealed class PomodoroPanel : Form
             savedMinutes = minutes;
             SetDuration(minutes);
         }
-        if (mood == nextMood)
+        if (mood == nextMood && hasInterruptedFocus == interruptedFocus)
             return;
 
         mood = nextMood;
+        hasInterruptedFocus = interruptedFocus;
         tomato.Mood = mood;
         PaintPhase();
         UpdateLayout();
@@ -214,11 +259,17 @@ internal sealed class PomodoroPanel : Form
     private void UpdateLayout()
     {
         bool rest = mood == TomatoMood.Rest || mood == TomatoMood.RestPaused;
-        SetGroupVisible(focusControls, !rest && mood != TomatoMood.Done && mood != TomatoMood.RestDone);
+        bool canInterrupt = mood == TomatoMood.Focus || mood == TomatoMood.Paused;
+        if (!canInterrupt)
+            choosingInterruption = false;
+        SetGroupVisible(focusControls, !choosingInterruption && (canInterrupt || mood == TomatoMood.Ready));
+        takeBreak.Visible = canInterrupt && !choosingInterruption;
+        SetGroupVisible(interruptionControls, choosingInterruption);
         SetGroupVisible(chooseControls, mood == TomatoMood.Done);
         SetGroupVisible(restControls, rest);
+        returnToFocus.Text = Locale.T(hasInterruptedFocus ? "Tiếp tục tập trung" : "Bắt đầu tập trung");
         SetGroupVisible(nextControls, mood == TomatoMood.RestDone);
-        AcceptButton = mood == TomatoMood.Done || mood == TomatoMood.RestDone ? PrimaryButton() : null;
+        AcceptButton = choosingInterruption || mood == TomatoMood.Done || mood == TomatoMood.RestDone ? PrimaryButton() : null;
         breakError.Text = "";
         if (mood == TomatoMood.Done)
         {
@@ -233,6 +284,8 @@ internal sealed class PomodoroPanel : Form
 
     private Button PrimaryButton()
     {
+        if (choosingInterruption)
+            return startInterruption;
         if (mood == TomatoMood.Done)
             return defaultBreak;
         if (mood == TomatoMood.RestDone)

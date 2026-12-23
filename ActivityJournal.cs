@@ -14,7 +14,8 @@ internal sealed class ActivityJournal
     private readonly HashSet<DateTime> skipped = new HashSet<DateTime>();
     private readonly List<Entry> pending = new List<Entry>();
     private long offset;
-    private long session;
+    private long session, lastTimerSession, interruptedSession;
+    private TimeSpan interruptedRemaining;
     private TomatoMood mood;
     private DateTime anchor;
     private TimeSpan remaining;
@@ -45,7 +46,7 @@ internal sealed class ActivityJournal
                 anchor = at;
                 if (mood == TomatoMood.Focus || mood == TomatoMood.Paused ||
                     mood == TomatoMood.Rest || mood == TomatoMood.RestPaused)
-                    session = 1;
+                    session = lastTimerSession = 1;
             }, delegate(DateTime date, long ticks, int count)
             {
                 Add(new Entry { Kind = 3, Date = date, Start = date, Ticks = ticks, Value = count }, true);
@@ -55,10 +56,14 @@ internal sealed class ActivityJournal
         bool running = mood == TomatoMood.Focus || mood == TomatoMood.Rest;
         TimeSpan downtime = running && utc > anchor ? utc - anchor : TimeSpan.Zero;
         bool expired = running && downtime >= remaining;
-        var next = expired ? (mood == TomatoMood.Focus ? TomatoMood.Done : TomatoMood.RestDone) : mood;
+        TimeSpan suspended = interruptedRemaining;
+        bool returnToFocus = expired && mood == TomatoMood.Rest && suspended > TimeSpan.Zero;
+        var next = returnToFocus ? TomatoMood.Paused :
+            expired ? (mood == TomatoMood.Focus ? TomatoMood.Done : TomatoMood.RestDone) : mood;
         Record(downtime, next);
         if (next != TomatoMood.Ready)
-            clock.Restore(next, downtime < remaining ? remaining - downtime : TimeSpan.Zero, now);
+            clock.Restore(next, returnToFocus ? suspended :
+                downtime < remaining ? remaining - downtime : TimeSpan.Zero, now, interruptedRemaining);
         Capture(clock, now, utc);
         if (next != TomatoMood.Ready || pending.Count != 0)
             Save();
@@ -67,17 +72,21 @@ internal sealed class ActivityJournal
 
     internal void Checkpoint(Countdown clock, TimeSpan now, DateTime utc)
     {
-        Record(now - elapsed, clock.Mood);
+        Record(now - elapsed, clock.Mood, clock.InterruptedFocus);
         Capture(clock, now, utc);
         Save();
     }
 
-    private void Record(TimeSpan amount, TomatoMood next)
+    private void Record(TimeSpan amount, TomatoMood next, TimeSpan focusToPreserve = default(TimeSpan))
     {
         bool focus = mood == TomatoMood.Focus || mood == TomatoMood.Paused;
         bool rest = mood == TomatoMood.Rest || mood == TomatoMood.RestPaused;
         bool running = mood == TomatoMood.Focus || mood == TomatoMood.Rest;
-        bool complete = (focus && next == TomatoMood.Done) || (rest && next == TomatoMood.RestDone);
+        bool interrupting = focus && next == TomatoMood.Rest && focusToPreserve > TimeSpan.Zero;
+        bool returning = rest && interruptedSession != 0 &&
+            (next == TomatoMood.Paused || next == TomatoMood.Focus);
+        bool complete = (focus && next == TomatoMood.Done) ||
+            (rest && next == TomatoMood.RestDone) || (returning && running && amount >= remaining);
         bool finished = focus ? next != TomatoMood.Focus && next != TomatoMood.Paused :
             rest && next != TomatoMood.Rest && next != TomatoMood.RestPaused;
 
@@ -96,7 +105,7 @@ internal sealed class ActivityJournal
             });
         }
 
-        if (finished)
+        if (finished && !interrupting)
         {
             // Breaks ended manually count as a break taken. Interrupted focus contributes time only.
             int result = complete ? (rest && remaining > amount ? 2 : 1) : 2;
@@ -104,8 +113,23 @@ internal sealed class ActivityJournal
                 Start = end, Session = session, Value = result }, true);
         }
 
-        if ((!focus && next == TomatoMood.Focus) || (!rest && next == TomatoMood.Rest))
-            session++;
+        if (interrupting)
+            WriteInterruptedFocus(end, session, focusToPreserve);
+
+        if (returning)
+        {
+            session = interruptedSession;
+            WriteInterruptedFocus(end, 0, TimeSpan.Zero);
+        }
+        else if ((!focus && next == TomatoMood.Focus) || (!rest && next == TomatoMood.Rest))
+            session = ++lastTimerSession;
+    }
+
+    private void WriteInterruptedFocus(DateTime at, long id, TimeSpan left)
+    {
+        // Value 0 is ignored by older readers of the existing journal format.
+        Add(new Entry { Kind = DeleteDayRowKind, Date = Local(at).Date, Start = at,
+            Session = id, Ticks = left.Ticks }, true);
     }
 
     private void WalkDays(DateTime from, DateTime end, Action<DateTime, DateTime, DateTime> segment)
@@ -235,9 +259,9 @@ internal sealed class ActivityJournal
 
     internal bool CanDeleteDayRow(bool imported, long id)
     {
-        return imported || id != session ||
+        return imported || id != interruptedSession && (id != session ||
             (mood != TomatoMood.Focus && mood != TomatoMood.Paused &&
-             mood != TomatoMood.Rest && mood != TomatoMood.RestPaused);
+             mood != TomatoMood.Rest && mood != TomatoMood.RestPaused));
     }
 
     internal bool DeleteDayRow(DateTime date, byte kind, long id)
@@ -384,6 +408,8 @@ internal sealed class ActivityJournal
     private void Add(Entry entry, bool write)
     {
         lastManualSession = Math.Max(lastManualSession, entry.Session);
+        if (entry.Session < (1L << 60))
+            lastTimerSession = Math.Max(lastTimerSession, entry.Session);
         Revision++;
         if (entry.Kind == 4)
         {
@@ -397,7 +423,12 @@ internal sealed class ActivityJournal
         else if (entry.Kind == DeleteDayRowKind)
         {
             DayActivity day;
-            if (entry.Value >= 1 && entry.Value <= 3 && days.TryGetValue(entry.Date, out day))
+            if (entry.Value == 0)
+            {
+                interruptedSession = entry.Session;
+                interruptedRemaining = TimeSpan.FromTicks(entry.Ticks);
+            }
+            else if (entry.Value >= 1 && entry.Value <= 3 && days.TryGetValue(entry.Date, out day))
                 day.RemoveRow((byte)entry.Value, entry.Session);
         }
         else
@@ -486,6 +517,8 @@ internal sealed class ActivityJournal
                         anchor = at;
                         remaining = TimeSpan.FromTicks(left);
                         session = id;
+                        if (id < (1L << 60))
+                            lastTimerSession = Math.Max(lastTimerSession, id);
                     }
                     offset = file.Position;
                 }
@@ -502,11 +535,13 @@ internal sealed class ActivityJournal
         var dir = Path.Combine(Path.GetTempPath(), "mp-activity-" + Guid.NewGuid().ToString("N"));
         var path = Path.Combine(dir, "activity.bin");
         var legacyPath = Path.Combine(dir, "session.bin");
+        var breakPath = Path.Combine(dir, "interruption.bin");
         var utc = new DateTime(2026, 12, 12, 23, 58, 0, DateTimeKind.Utc);
         var zero = TimeSpan.Zero;
         var minute = TimeSpan.FromMinutes(1);
         try
         {
+            VerifyInterruptedFocus(breakPath, utc.Date.AddHours(9));
             var oldClock = new Countdown(1);
             var legacy = new SessionJournal(legacyPath, TimeZoneInfo.Utc);
             legacy.Restore(oldClock, zero, utc.AddMinutes(-5));
@@ -627,15 +662,66 @@ internal sealed class ActivityJournal
                 edited.Entries.Find(item => item.Session == manualId).Start != manualStart.AddHours(1) ||
                 log.RankDays(utc, transition, zero)[0].Ticks != edited.FocusTicks)
                 Environment.Exit(92);
+
         }
         finally
         {
-            foreach (var file in new[] { path, legacyPath, legacyPath + ".tmp" })
+            foreach (var file in new[] { path, legacyPath, legacyPath + ".tmp", breakPath })
                 if (File.Exists(file))
                     File.Delete(file);
             if (Directory.Exists(dir))
                 Directory.Delete(dir);
         }
+    }
+
+    private static void VerifyInterruptedFocus(string path, DateTime start)
+    {
+        var zero = TimeSpan.Zero;
+        var minute = TimeSpan.FromMinutes(1);
+        var journal = new ActivityJournal(path, TimeZoneInfo.Utc);
+        var clock = new Countdown(5);
+        journal.Restore(clock, zero, start);
+        clock.Toggle(zero);
+        journal.Checkpoint(clock, zero, start);
+        if (!clock.StartBreak(2, minute) || clock.InterruptedFocus != TimeSpan.FromMinutes(4))
+            Environment.Exit(93);
+        journal.Checkpoint(clock, minute, start + minute);
+        var focusId = journal.GetDay(start, minute, true).Entries[0].Session;
+        if (journal.CanDeleteDayRow(false, focusId))
+            Environment.Exit(93);
+
+        journal = new ActivityJournal(path, TimeZoneInfo.Utc);
+        clock = new Countdown(30);
+        if (journal.Restore(clock, zero, start.AddMinutes(2)) || clock.Mood != TomatoMood.Rest ||
+            clock.Seconds(zero) != 60 || clock.InterruptedFocus != TimeSpan.FromMinutes(4))
+            Environment.Exit(94);
+
+        journal = new ActivityJournal(path, TimeZoneInfo.Utc);
+        clock = new Countdown(30);
+        if (!journal.Restore(clock, zero, start.AddMinutes(6)) || clock.Mood != TomatoMood.Paused ||
+            clock.Seconds(zero) != 240)
+            Environment.Exit(94);
+
+        if (!clock.StartBreak(5, zero))
+            Environment.Exit(95);
+        journal.Checkpoint(clock, zero, start.AddMinutes(6));
+        clock.EndBreak();
+        clock.Toggle(minute);
+        journal.Checkpoint(clock, minute, start.AddMinutes(7));
+        if (clock.Mood != TomatoMood.Focus || clock.Seconds(minute) != 240 ||
+            !clock.Advance(TimeSpan.FromMinutes(5)))
+            Environment.Exit(95);
+        journal.Checkpoint(clock, TimeSpan.FromMinutes(5), start.AddMinutes(11));
+
+        journal = new ActivityJournal(path, TimeZoneInfo.Utc);
+        journal.Restore(new Countdown(5), zero, start.AddMinutes(12));
+        var day = journal.GetDay(start, zero, true);
+        if (day.FocusTicks != TimeSpan.FromMinutes(5).Ticks || day.FocusCount != 1 ||
+            day.RestTicks != TimeSpan.FromMinutes(3).Ticks || day.RestCount != 2 ||
+            day.Entries.Exists(entry => entry.Kind == 1 && entry.Session != focusId) ||
+            day.Entries.FindAll(entry => entry.Kind == 2 && entry.Value == 1).Count != 1 ||
+            day.Entries.FindAll(entry => entry.Kind == 2 && entry.Value == 2).Count != 1)
+            Environment.Exit(96);
     }
 
     internal struct Entry

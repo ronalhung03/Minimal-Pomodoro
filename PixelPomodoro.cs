@@ -12,8 +12,8 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Minimal Pomodoro")]
 [assembly: AssemblyProduct("Minimal Pomodoro")]
 [assembly: AssemblyDescription("A small Pomodoro timer for the Windows notification area")]
-[assembly: AssemblyVersion("2.0.27.0")]
-[assembly: AssemblyFileVersion("2.0.27.0")]
+[assembly: AssemblyVersion("2.0.28.0")]
+[assembly: AssemblyFileVersion("2.0.28.0")]
 
 internal static class Program
 {
@@ -57,6 +57,7 @@ internal sealed class Countdown
     private TimeSpan deadline;
     internal int Minutes { get; private set; }
     internal TomatoMood Mood { get; private set; }
+    internal TimeSpan InterruptedFocus { get; private set; }
     internal bool Running { get { return Mood == TomatoMood.Focus || Mood == TomatoMood.Rest; } }
     internal bool IsRest { get { return Mood == TomatoMood.Rest || Mood == TomatoMood.RestPaused; } }
     internal bool Waiting { get { return Mood == TomatoMood.Done || Mood == TomatoMood.RestDone; } }
@@ -74,6 +75,7 @@ internal sealed class Countdown
     {
         Mood = TomatoMood.Ready;
         remaining = TimeSpan.FromMinutes(Minutes);
+        InterruptedFocus = TimeSpan.Zero;
     }
 
     internal TimeSpan RemainingAt(TimeSpan now)
@@ -87,11 +89,12 @@ internal sealed class Countdown
         return (int)Math.Ceiling(RemainingAt(now).TotalSeconds);
     }
 
-    internal void Restore(TomatoMood mood, TimeSpan time, TimeSpan now)
+    internal void Restore(TomatoMood mood, TimeSpan time, TimeSpan now, TimeSpan interruptedFocus = default(TimeSpan))
     {
         Mood = mood;
         remaining = time;
         deadline = now + time;
+        InterruptedFocus = interruptedFocus;
     }
 
 
@@ -123,7 +126,17 @@ internal sealed class Countdown
 
     internal bool StartBreak(int minutes, TimeSpan now)
     {
-        if (Mood != TomatoMood.Done || minutes < 1 || minutes > 99)
+        if (minutes < 1 || minutes > 99)
+            return false;
+
+        if (Mood == TomatoMood.Focus || Mood == TomatoMood.Paused)
+        {
+            TimeSpan left = RemainingAt(now);
+            if (left <= TimeSpan.Zero)
+                return false;
+            InterruptedFocus = left;
+        }
+        else if (Mood != TomatoMood.Done)
             return false;
 
         deadline = now + TimeSpan.FromMinutes(minutes);
@@ -136,13 +149,24 @@ internal sealed class Countdown
         if (!Running || now < deadline)
             return false;
 
-        Finish(IsRest ? TomatoMood.RestDone : TomatoMood.Done);
+        if (IsRest)
+            EndBreak();
+        else
+            Finish(TomatoMood.Done);
         return true;
     }
 
     internal void EndBreak()
     {
-        if (IsRest)
+        if (!IsRest)
+            return;
+        if (InterruptedFocus > TimeSpan.Zero)
+        {
+            Mood = TomatoMood.Paused;
+            remaining = InterruptedFocus;
+            InterruptedFocus = TimeSpan.Zero;
+        }
+        else
             Finish(TomatoMood.RestDone);
     }
 
@@ -611,7 +635,7 @@ internal sealed class TrayTimer : ApplicationContext
             toggle.Visible = !clock.Waiting;
             toggle.Text = clock.Running ? Locale.T("Tạm dừng") : Locale.T("Bắt đầu / Tiếp tục");
             if (panel != null && panel.Visible)
-                panel.UpdateClock(time, clock.Mood, clock.Minutes, warning);
+                panel.UpdateClock(time, clock.Mood, clock.Minutes, warning, clock.InterruptedFocus > TimeSpan.Zero);
             lastClockSeconds = seconds;
             lastClockMinutes = clock.Minutes;
             lastClockEnglish = Locale.English;
@@ -936,7 +960,8 @@ internal sealed class TrayTimer : ApplicationContext
         if (panel == null)
             panel = new PomodoroPanel(Toggle, Reset, SaveMinutes, StartBreak, EndBreak, StartFocus);
         TimeSpan now = uptime.Elapsed;
-        panel.UpdateClock(FormatTime(clock.Seconds(now)), clock.Mood, clock.Minutes, clock.WarningFlash(now));
+        panel.UpdateClock(FormatTime(clock.Seconds(now)), clock.Mood, clock.Minutes,
+            clock.WarningFlash(now), clock.InterruptedFocus > TimeSpan.Zero);
         panel.BeginOpen(anchor);
         RefreshClock();
     }
@@ -956,6 +981,8 @@ internal sealed class TrayTimer : ApplicationContext
     private void StartBreak(int minutes)
     {
         TimeSpan now = uptime.Elapsed;
+        if (clock.Advance(now))
+            SaveSession(now);
         if (clock.StartBreak(minutes, now))
         {
             SaveSession(now);
@@ -976,6 +1003,15 @@ internal sealed class TrayTimer : ApplicationContext
             return;
 
         TimeSpan now = uptime.Elapsed;
+        if (clock.InterruptedFocus > TimeSpan.Zero)
+        {
+            if (!clock.Advance(now))
+                clock.EndBreak();
+            clock.Toggle(now);
+            SaveSession(now);
+            RefreshClock();
+            return;
+        }
         // A break that already expired should be logged as complete.
         if (clock.Advance(now))
             SaveSession(now);
